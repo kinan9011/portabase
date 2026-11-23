@@ -1,0 +1,70 @@
+# Fork release (images). Push a tag `<upstream version>-fork.<n>` (e.g. 1.36.3-fork.1) on main to publish
+# ghcr.io/<owner>/portabase:<tag> (+ `<version>-fork` alias, `latest`; amd64+arm64) and a GitHub release.
+# GITHUB_TOKEN only: no other secrets. Reuses upstream's ghcr.yml unchanged. Third-party actions pinned by SHA.
+name: Fork release
+
+on:
+  push:
+    tags:
+      - "*.*.*-fork.*"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: tag matches package.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Compare tag with package.json version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          PKG="$(node -p "require('./package.json').version")"
+          [ "${TAG%%-fork.*}" = "$PKG" ] || { echo "::error::tag $TAG does not start with package.json version $PKG"; exit 1; }
+
+  images:
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ghcr.yml
+    with:
+      version: ${{ github.ref_name }}
+      ref: ${{ github.ref_name }}
+      add_latest: true
+
+  release:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Alias <version>-fork and record digest
+        id: img
+        run: |
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/portabase"
+          docker buildx imagetools create -t "$IMG:${TAG%.*}" "$IMG:$TAG"
+          docker buildx imagetools inspect "$IMG:$TAG"
+          echo "image=$IMG" >> "$GITHUB_OUTPUT"
+          echo "digest=$(docker buildx imagetools inspect "$IMG:$TAG" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+      - name: GitHub release
+        run: |
+          gh release create "$TAG" --verify-tag --latest --title "$TAG" --generate-notes \
+            --notes "Image: \`${{ steps.img.outputs.image }}:$TAG\` (amd64, arm64) · digest \`${{ steps.img.outputs.digest }}\`. Based on upstream Portabase ${TAG%%-fork.*}."
