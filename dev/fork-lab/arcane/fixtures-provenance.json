@@ -1,0 +1,47 @@
+{
+  "note": "Every fixture is a response captured from the lab Arcane (spike.sh), then projected/scrubbed with the jq rules in spike.sh section 8. None is spec-derived or hand-written. Field presence is additionally proven against the pinned spec by w05-arcane-contract.test.ts.",
+  "arcane_version": "3.1.1",
+  "captured_at": "2026-11-23T19:46:55Z",
+  "fixtures": [
+    {
+      "file": "containers.list.json",
+      "origin": "GET /agents/0/containers?limit=100 - LAB-CAPTURED; only forklab-demo* containers kept; host-wide counts dropped; scrubbed",
+      "sha256": "sha256:d0478dc63917ecc6adb91800c5581763cf90716c2fd6f9687464cc8480e37bbc"
+    },
+    {
+      "file": "environments.list.json",
+      "origin": "GET /agents?limit=100 - LAB-CAPTURED; projected to id,status,enabled,lastSeen; name -> lab-env-<id>, apiUrl -> placeholder, lastSeen -> fixed date (host name / address scrub). No isEdge: not in the v3 spec",
+      "sha256": "sha256:5a65ee77a7a8f85b1715e66b2f2a8fe73fc1a0e9d2da8550fea0b8d47b552978"
+    },
+    {
+      "file": "images.list.json",
+      "origin": "GET /agents/0/images?limit=100 - LAB-CAPTURED; only images of the kept containers; scrubbed",
+      "sha256": "sha256:229523e8ba9b5f6eeb38199c3b8b48081ba5468209bc4b9ef18577755007e551"
+    },
+    {
+      "file": "networks.list.json",
+      "origin": "GET /agents/0/networks?limit=100 - LAB-CAPTURED; only forklab* networks kept; scrubbed",
+      "sha256": "sha256:0fec782ea3b6a1153befacf25b2d1dfeda3d7fbae2c4903274ff1d9c191ed7e4"
+    },
+    {
+      "file": "project.compose.json",
+      "origin": "GET /agents/0/projects/{id}/compose (deep key) - LAB-CAPTURED; services[].environment dropped (resolved env values); scrubbed",
+      "sha256": "sha256:767d87ddaaff77b8ab28db87dce3a64c13c4f5622c021200055bfd62268813c4"
+    },
+    {
+      "file": "project.workspace.json",
+      "origin": "GET /agents/0/projects/{id}/workspace (deep key) - LAB-CAPTURED; file list reduced to names/sizes of compose/expected/seed files + directories; scrubbed",
+      "sha256": "sha256:4376997b9a211a3e68b7dab4d1a2c85df5e18ea97d82b75fafc06d839f901e5d"
+    },
+    {
+      "file": "projects.list.json",
+      "origin": "GET /agents/0/projects?limit=100 - LAB-CAPTURED; only forklab* projects kept; scrubbed",
+      "sha256": "sha256:5c225035e547d5217adc328a6d64a5070ba6f8a47146254e31c2f1d1104cfe3b"
+    },
+    {
+      "file": "volumes.list.json",
+      "origin": "GET /agents/0/volumes?limit=100 - LAB-CAPTURED; only forklab-demo* volumes kept; scrubbed",
+      "sha256": "sha256:96bd57c0fb50f7886f745450f8a9fb1ee8a4465345ab78e41336598017a88ac0"
+    }
+  ]
+}

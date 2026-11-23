@@ -1,13 +1,13 @@
 {
-  "arcane_version": "2.17.3",
-  "openapi_sha256": "sha256:68912259415d5cc1d0661fd68db05661dbb0991484653ef85d8c22d91666d9e1",
-  "run_at": "2026-11-06T22:12:27Z",
+  "arcane_version": "3.1.1",
+  "openapi_sha256": "sha256:e760c3a427f1f12dc2d00279d624ad4d8a7d048e6b03661045f73ba7dfb13a08",
+  "run_at": "2026-11-23T19:46:55Z",
   "capabilities": [
     {
       "capability": "environments.list",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments?limit=100",
+      "path": "/agents?limit=100",
       "status": 200,
       "ok": true,
       "note": ""
@@ -16,7 +16,7 @@
       "capability": "projects.list",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments/0/projects?limit=100",
+      "path": "/agents/0/projects?limit=100",
       "status": 200,
       "ok": true,
       "note": ""
@@ -25,7 +25,7 @@
       "capability": "containers.list",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments/0/containers?limit=100",
+      "path": "/agents/0/containers?limit=100",
       "status": 200,
       "ok": true,
       "note": ""
@@ -34,7 +34,7 @@
       "capability": "volumes.list",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments/0/volumes?limit=100",
+      "path": "/agents/0/volumes?limit=100",
       "status": 200,
       "ok": true,
       "note": ""
@@ -43,7 +43,7 @@
       "capability": "networks.list",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments/0/networks?limit=100",
+      "path": "/agents/0/networks?limit=100",
       "status": 200,
       "ok": true,
       "note": ""
@@ -52,7 +52,7 @@
       "capability": "images.list",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments/0/images?limit=100",
+      "path": "/agents/0/images?limit=100",
       "status": 200,
       "ok": true,
       "note": ""
@@ -61,7 +61,7 @@
       "capability": "auth.me.api-keys",
       "key": "tier1",
       "method": "GET",
-      "path": "/auth/me/api-keys",
+      "path": "/auth/me/apikeys",
       "status": 200,
       "ok": true,
       "note": ""
@@ -70,7 +70,7 @@
       "capability": "projects.get",
       "key": "deep",
       "method": "GET",
-      "path": "/environments/0/projects/b6f49477-35ca-4ac0-bc4a-a9b639d8eb9f",
+      "path": "/agents/0/projects/834bedac-d610-46ce-a3ff-1a8df5afc365",
       "status": 200,
       "ok": true,
       "note": ""
@@ -79,7 +79,7 @@
       "capability": "projects.compose",
       "key": "deep",
       "method": "GET",
-      "path": "/environments/0/projects/b6f49477-35ca-4ac0-bc4a-a9b639d8eb9f/compose",
+      "path": "/agents/0/projects/834bedac-d610-46ce-a3ff-1a8df5afc365/compose",
       "status": 200,
       "ok": true,
       "note": ""
@@ -88,7 +88,7 @@
       "capability": "projects.runtime",
       "key": "deep",
       "method": "GET",
-      "path": "/environments/0/projects/b6f49477-35ca-4ac0-bc4a-a9b639d8eb9f/runtime",
+      "path": "/agents/0/projects/834bedac-d610-46ce-a3ff-1a8df5afc365/runtime",
       "status": 200,
       "ok": true,
       "note": ""
@@ -97,7 +97,7 @@
       "capability": "projects.workspace",
       "key": "deep",
       "method": "GET",
-      "path": "/environments/0/projects/b6f49477-35ca-4ac0-bc4a-a9b639d8eb9f/workspace",
+      "path": "/agents/0/projects/834bedac-d610-46ce-a3ff-1a8df5afc365/workspace",
       "status": 200,
       "ok": true,
       "note": ""
@@ -106,10 +106,10 @@
       "capability": "pagination",
       "key": "tier1",
       "method": "GET",
-      "path": "/environments/0/containers?limit=2[&start=2]",
+      "path": "/agents/0/containers?limit=2[&start=2]",
       "status": 200,
       "ok": true,
-      "note": "limit=2: {\"totalPages\":6,\"totalItems\":11,\"currentPage\":1,\"itemsPerPage\":2,\"grandTotalItems\":11} | limit=2,start=2: {\"totalPages\":6,\"totalItems\":11,\"currentPage\":2,\"itemsPerPage\":2,\"grandTotalItems\":11} | start=999999: {\"n\":0,\"p\":{\"totalPages\":1,\"totalItems\":11,\"currentPage\":50000,\"itemsPerPage\":20,\"grandTotalItems\":11}}"
+      "note": "limit=2: {\"totalPages\":7,\"totalItems\":13,\"currentPage\":1,\"itemsPerPage\":2,\"grandTotalItems\":13,\"hasNextPage\":true} | limit=2,start=2: {\"totalPages\":7,\"totalItems\":13,\"currentPage\":2,\"itemsPerPage\":2,\"grandTotalItems\":13,\"hasNextPage\":true} | start=999999: {\"n\":0,\"p\":{\"totalPages\":1,\"totalItems\":13,\"currentPage\":50000,\"itemsPerPage\":20,\"grandTotalItems\":13,\"hasNextPage\":false}}"
     }
   ],
   "exposure": {
@@ -163,11 +163,173 @@
   "remote_environment": {
     "verified": true,
     "remote_env_status_in_list": "online",
-    "remote_scoped_key_list_calls": "containers=200(11) volumes=200(28) networks=200(7) images=200(40) projects=200(0)",
+    "remote_scoped_key_list_calls": "containers=200(13) volumes=200(17) networks=200(6) images=200(76) projects=200(0)",
+    "remote_limit1_totals": "containers=200(total=13,hasNext=true) volumes=200(total=17,hasNext=true) networks=200(total=6,hasNext=true) images=200(total=76,hasNext=true) projects=200(total=0,hasNext=-)",
     "remote_scoped_key_on_local_env": {
       "status": 403,
       "detail": "permission denied: containers:list"
     },
     "local_scoped_key_on_remote_env_status": 403
+  },
+  "v3_facts": {
+    "raw_version_body": {
+      "currentVersion": "v3.1.1",
+      "newestVersion": "v3.1.1",
+      "releaseUrl": "https://github.com/getarcaneapp/arcane/releases/tag/v3.1.1",
+      "updateAvailable": false
+    },
+    "limit_probe_images": [
+      {
+        "requested": 20,
+        "status": 200,
+        "itemsPerPage": 20,
+        "returned": 20
+      },
+      {
+        "requested": 100,
+        "status": 200,
+        "itemsPerPage": 100,
+        "returned": 76
+      },
+      {
+        "requested": 101,
+        "status": 200,
+        "itemsPerPage": 101,
+        "returned": 76
+      },
+      {
+        "requested": 200,
+        "status": 200,
+        "itemsPerPage": 200,
+        "returned": 76
+      },
+      {
+        "requested": 500,
+        "status": 200,
+        "itemsPerPage": 500,
+        "returned": 76
+      },
+      {
+        "requested": 1000,
+        "status": 200,
+        "itemsPerPage": 1000,
+        "returned": 76
+      },
+      {
+        "requested": 5000,
+        "status": 200,
+        "itemsPerPage": 5000,
+        "returned": 76
+      }
+    ],
+    "totals_probe": [
+      {
+        "list": "containers",
+        "query": "limit=1",
+        "status": 200,
+        "totalItems": 13,
+        "hasNextPage": true
+      },
+      {
+        "list": "containers",
+        "query": "limit=1&includeTotal=true",
+        "status": 200,
+        "totalItems": 13,
+        "hasNextPage": true
+      },
+      {
+        "list": "containers",
+        "query": "limit=100",
+        "status": 200,
+        "totalItems": 13,
+        "hasNextPage": null
+      },
+      {
+        "list": "volumes",
+        "query": "limit=1",
+        "status": 200,
+        "totalItems": 17,
+        "hasNextPage": true
+      },
+      {
+        "list": "volumes",
+        "query": "limit=1&includeTotal=true",
+        "status": 200,
+        "totalItems": 17,
+        "hasNextPage": true
+      },
+      {
+        "list": "volumes",
+        "query": "limit=100",
+        "status": 200,
+        "totalItems": 17,
+        "hasNextPage": null
+      },
+      {
+        "list": "networks",
+        "query": "limit=1",
+        "status": 200,
+        "totalItems": 6,
+        "hasNextPage": true
+      },
+      {
+        "list": "networks",
+        "query": "limit=1&includeTotal=true",
+        "status": 200,
+        "totalItems": 6,
+        "hasNextPage": true
+      },
+      {
+        "list": "networks",
+        "query": "limit=100",
+        "status": 200,
+        "totalItems": 6,
+        "hasNextPage": null
+      },
+      {
+        "list": "images",
+        "query": "limit=1",
+        "status": 200,
+        "totalItems": 76,
+        "hasNextPage": true
+      },
+      {
+        "list": "images",
+        "query": "limit=1&includeTotal=true",
+        "status": 200,
+        "totalItems": 76,
+        "hasNextPage": true
+      },
+      {
+        "list": "images",
+        "query": "limit=100",
+        "status": 200,
+        "totalItems": 76,
+        "hasNextPage": null
+      },
+      {
+        "list": "projects",
+        "query": "limit=1",
+        "status": 200,
+        "totalItems": 1,
+        "hasNextPage": null
+      },
+      {
+        "list": "projects",
+        "query": "limit=1&includeTotal=true",
+        "status": 200,
+        "totalItems": 1,
+        "hasNextPage": null
+      },
+      {
+        "list": "projects",
+        "query": "limit=100",
+        "status": 200,
+        "totalItems": 1,
+        "hasNextPage": null
+      }
+    ],
+    "total_items_minus_one_seen": false,
+    "max_limit_honoured": 5000
   }
 }

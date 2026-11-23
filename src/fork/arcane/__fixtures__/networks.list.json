@@ -4,9 +4,9 @@
   },
   "data": [
     {
-      "created": "2026-11-06T22:45:11.364445797+01:00",
+      "created": "2026-11-23T20:42:11.29434376+01:00",
       "driver": "bridge",
-      "id": "4fcbf6666ccd",
+      "id": "b8daef8e53f5",
       "inUse": true,
       "ipam": {
         "config": [
@@ -29,9 +29,9 @@
       "scope": "local"
     },
     {
-      "created": "2026-11-06T22:45:06.257922186+01:00",
+      "created": "2026-11-23T20:42:05.96795086+01:00",
       "driver": "bridge",
-      "id": "929a10225ba2",
+      "id": "2d7dcd18edfa",
       "inUse": true,
       "ipam": {
         "config": [
@@ -51,9 +51,10 @@
   ],
   "pagination": {
     "currentPage": 1,
-    "grandTotalItems": 7,
+    "grandTotalItems": 6,
+    "hasNextPage": false,
     "itemsPerPage": 100,
-    "totalItems": 7,
+    "totalItems": 6,
     "totalPages": 1
   },
   "success": true

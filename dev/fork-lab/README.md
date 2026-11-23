@@ -13,7 +13,7 @@ bash drills/smoke.sh
 | URL | What |
 |---|---|
 | `http://forklab-dashboard.localhost:18887` | Portabase dashboard (Chrome/Firefox resolve `*.localhost` to loopback; containers reach the same name through the `edge` proxy alias) |
-| `http://127.0.0.1:13552` | Arcane manager (set the admin account on first visit) |
+| `http://127.0.0.1:13552` | Arcane manager v3.1.1 (`lab.sh up` runs `arcane/lab-admin.sh`: user `arcane`, synthetic lab password, see `arcane/README.md`) |
 | `http://127.0.0.1:19001` | MinIO console · S3 `127.0.0.1:19000` |
 | `http://127.0.0.1:18080` | demo stack web service (DB rows, uploads count, volume count) |
 
@@ -23,7 +23,7 @@ Admin login for the dashboard: `LAB_ADMIN_EMAIL` / `LAB_ADMIN_PASSWORD` in `.env
 | Path | Purpose |
 |---|---|
 | `compose.portabase.yml` | dashboard + postgres + MinIO + `edge` alias proxy |
-| `compose.arcane.yml` | Arcane manager (+ optional agent, profile `arcane-agent`, needs a token minted in the Arcane UI) |
+| `compose.arcane.yml` | Arcane v3.1.1 manager (+ optional tunnelled agent, profile `arcane-agent`; `arcane/remote-env.sh` mints the enrollment token and starts it; the agent publishes no port) |
 | `portabase-agent/` | agent compose + one override file per decision variant (`attach-demo-net`, `host-bind`, `volume-mount`, …) |
 | `demo-stack/` | the stack under protection: `compose.yml`, `compose.override.yml`, `stack.env`, `uploads/` (bind), named volumes `appdata`/`sqlitedata`, `seed.sh`, `expected.json` (checksum oracle) |
 | `f4/` | home-side rclone pull copy (read-only identity) |
@@ -34,7 +34,7 @@ Admin login for the dashboard: `LAB_ADMIN_EMAIL` / `LAB_ADMIN_PASSWORD` in `.env
 ## Known gaps (see ADR-001)
 - The dashboard has no create-source API; `drills/bootstrap-dashboard.sh` writes the same rows the UI actions write (the first lab was onboarded through the real UI once).
 - The demo stack env file is `stack.env` (not `.env`).
-- Arcane's own agent environment is not started by default (token comes from the Arcane UI); Arcane API pinning is W03.
+- Arcane's own agent environment is not started by default: run `bash arcane/remote-env.sh` after `lab.sh up` (v3: the agent enrolls with a one-use enrollment token and dials out to the manager; there is no direct mode). Arcane API pinning is W03 (v3.1.1 since W29a).
 
 ## Arcane API spike (W03)
 `arcane/` holds the pinned Arcane OpenAPI, capability map, permission matrix, scrubbed fixtures and `spike.sh` (see `arcane/README.md`). The demo stack is mounted under `/app/data/projects` so Arcane lists it as a project.

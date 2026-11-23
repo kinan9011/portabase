@@ -17,7 +17,7 @@ import {loadStackDetail, loadStackList} from "@/fork/stacks/queries";
 const LAB = process.env.FORK_LAB === "1";
 const URL_ = process.env.ARCANE_URL ?? "http://127.0.0.1:13552";
 const ADMIN_USER = process.env.LAB_ARCANE_ADMIN_USER ?? "arcane";
-const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "arcane-admin";
+const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "Arcane-Lab-Admin-1!";
 
 let w: W04Db; let token = ""; let keyId = ""; let org = ""; let kekDir = ""; let conn = "";
 const api = async (method: string, p: string, body?: unknown) => {
@@ -34,10 +34,10 @@ describe.skipIf(!LAB)("W08 live: the Resources view matches the lab-discovered d
             token = ((await r.json()) as {data?: {token?: string}}).data?.token ?? "";
         }
         if (!token) throw new Error("lab admin login failed");
-        const old = await api("GET", "/api-keys?limit=200");
-        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w08-")) await api("DELETE", `/api-keys/${k.id}`);
+        const old = await api("GET", "/apikeys?limit=200");
+        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w08-")) await api("DELETE", `/apikeys/${k.id}`);
         const perms = [{permission: "environments:list"}, ...ENV_MINIMUM.map((permission) => ({permission, environmentId: "0"}))];
-        const m = await api("POST", "/api-keys", {name: "forklab-w08-view", description: "W08 live test, lab only", permissions: perms});
+        const m = await api("POST", "/apikeys", {name: "forklab-w08-view", description: "W08 live test, lab only", permissions: perms});
         if (m.status !== 200 || !m.json.data?.key) throw new Error(`key mint failed (${m.status})`);
         keyId = m.json.data.id as string;
         w = await freshForkDb();
@@ -50,7 +50,7 @@ describe.skipIf(!LAB)("W08 live: the Resources view matches the lab-discovered d
         if (r.kind === "ran") expect(r.run.status, JSON.stringify(r.run.environments)).toBe("ok");
     }, 240_000);
     afterAll(async () => {
-        if (keyId) await api("DELETE", `/api-keys/${keyId}`).catch(() => undefined);
+        if (keyId) await api("DELETE", `/apikeys/${keyId}`).catch(() => undefined);
         await w?.drop();
     });
 

@@ -7,7 +7,7 @@
     {
       "autoUpdateEnabled": true,
       "command": "docker-entrypoint.sh postgres",
-      "created": 1794001511,
+      "created": 1795462931,
       "hidden": false,
       "hostConfig": {
         "autoRemove": false,
@@ -16,7 +16,7 @@
         "networkMode": "forklab-demo_internal",
         "privileged": false
       },
-      "id": "c98ce7111c6f",
+      "id": "7fb0907cd7ac",
       "image": "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
       "imageId": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
       "labels": {
@@ -49,13 +49,13 @@
       "networkSettings": {
         "networks": {
           "forklab-demo_internal": {
-            "endpointId": "3a29f885aeb8",
+            "endpointId": "ded1b56e10ed",
             "globalIPv6PrefixLen": 0,
             "gwPriority": 0,
             "ipAddress": "192.0.2.1",
             "ipPrefixLen": 16,
             "macAddress": "00:00:5e:00:53:00",
-            "networkId": "4fcbf6666ccd"
+            "networkId": "b8daef8e53f5"
           }
         }
       },
@@ -68,9 +68,10 @@
       ],
       "redeployDisabled": false,
       "state": "running",
-      "status": "Up 26 minutes (healthy)",
+      "status": "Up 3 minutes (healthy)",
       "updateInfo": {
-        "checkTime": "2026-11-06T22:00:09.945960893Z",
+        "blocked": false,
+        "checkTime": "2026-11-23T19:42:25.083114028Z",
         "currentDigest": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
         "currentVersion": "17-alpine",
         "error": "",
@@ -86,7 +87,7 @@
     {
       "autoUpdateEnabled": true,
       "command": "/bin/sh /app/serve.sh",
-      "created": 1794001511,
+      "created": 1795462931,
       "hidden": false,
       "hostConfig": {
         "autoRemove": false,
@@ -95,7 +96,7 @@
         "networkMode": "forklab-demo_internal",
         "privileged": false
       },
-      "id": "0b134be507c9",
+      "id": "2159906757ac",
       "image": "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
       "imageId": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
       "labels": {
@@ -113,29 +114,6 @@
       },
       "mounts": [
         {
-          "destination": "/uploads",
-          "mode": "ro",
-          "propagation": "rprivate",
-          "rw": false,
-          "source": "/srv/fork-lab/demo-stack/uploads",
-          "type": "bind"
-        },
-        {
-          "destination": "/var/lib/postgresql/data",
-          "driver": "local",
-          "name": "bc912505cd5f",
-          "rw": true,
-          "type": "volume"
-        },
-        {
-          "destination": "/app/handle.sh",
-          "mode": "ro",
-          "propagation": "rprivate",
-          "rw": false,
-          "source": "/srv/fork-lab/demo-stack/web/handle.sh",
-          "type": "bind"
-        },
-        {
           "destination": "/app/serve.sh",
           "mode": "ro",
           "propagation": "rprivate",
@@ -151,6 +129,29 @@
           "rw": true,
           "source": "/var/lib/docker/volumes/forklab-demo_appdata/_data",
           "type": "volume"
+        },
+        {
+          "destination": "/uploads",
+          "mode": "ro",
+          "propagation": "rprivate",
+          "rw": false,
+          "source": "/srv/fork-lab/demo-stack/uploads",
+          "type": "bind"
+        },
+        {
+          "destination": "/var/lib/postgresql/data",
+          "driver": "local",
+          "name": "ad1a299b3b4d",
+          "rw": true,
+          "type": "volume"
+        },
+        {
+          "destination": "/app/handle.sh",
+          "mode": "ro",
+          "propagation": "rprivate",
+          "rw": false,
+          "source": "/srv/fork-lab/demo-stack/web/handle.sh",
+          "type": "bind"
         }
       ],
       "names": [
@@ -159,44 +160,45 @@
       "networkSettings": {
         "networks": {
           "forklab-demo_internal": {
-            "endpointId": "889109b70e47",
+            "endpointId": "47186ac66300",
             "globalIPv6PrefixLen": 0,
             "gwPriority": 0,
             "ipAddress": "192.0.2.1",
             "ipPrefixLen": 16,
             "macAddress": "00:00:5e:00:53:00",
-            "networkId": "4fcbf6666ccd"
+            "networkId": "b8daef8e53f5"
           },
           "lab_proxy": {
-            "endpointId": "554de90ca67f",
+            "endpointId": "a3d37bc14fe2",
             "gateway": "192.0.2.1",
             "globalIPv6PrefixLen": 0,
             "gwPriority": 0,
             "ipAddress": "192.0.2.1",
             "ipPrefixLen": 16,
             "macAddress": "00:00:5e:00:53:00",
-            "networkId": "84b9ece90a35"
+            "networkId": "723bf10f12a3"
           }
         }
       },
       "ports": [
         {
-          "ip": "192.0.2.1",
-          "privatePort": 8080,
-          "publicPort": 18080,
+          "privatePort": 5432,
+          "publicPort": 0,
           "type": "tcp"
         },
         {
-          "privatePort": 5432,
-          "publicPort": 0,
+          "ip": "192.0.2.1",
+          "privatePort": 8080,
+          "publicPort": 18080,
           "type": "tcp"
         }
       ],
       "redeployDisabled": false,
       "state": "running",
-      "status": "Up 26 minutes",
+      "status": "Up 3 minutes",
       "updateInfo": {
-        "checkTime": "2026-11-06T22:00:09.945960893Z",
+        "blocked": false,
+        "checkTime": "2026-11-23T19:42:25.083114028Z",
         "currentDigest": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
         "currentVersion": "17-alpine",
         "error": "",
@@ -212,8 +214,9 @@
   ],
   "pagination": {
     "currentPage": 1,
+    "hasNextPage": false,
     "itemsPerPage": 100,
-    "totalItems": 11,
+    "totalItems": 13,
     "totalPages": 1
   },
   "resourceSortSupported": true,

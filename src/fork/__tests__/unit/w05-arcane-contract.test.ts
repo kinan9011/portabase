@@ -2,11 +2,11 @@ import {createHash} from "node:crypto";
 import {readdirSync, readFileSync} from "node:fs";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
-import {API_PREFIX, ARCANE_PINNED_VERSION, ENDPOINTS, ENV_MINIMUM, GLOBAL_MINIMUM, TIER2_PERMISSION} from "@/fork/arcane/endpoints";
+import {API_PREFIX, ARCANE_SPEC_VERSION, ARCANE_SUPPORTED_MAJOR, ENDPOINTS, ENV_MINIMUM, GLOBAL_MINIMUM, TIER2_PERMISSION} from "@/fork/arcane/endpoints";
 import {ApiKeyRow, ComposeResponse, ContainerItem, EnvironmentItem, ImageItem, NetworkItem, page, ProjectItem, VolumeItem} from "@/fork/arcane/schemas";
 
 /**
- * Contract tests against the PINNED Arcane OpenAPI (v2.17.3, ADR-002 A1) and the scrubbed lab fixtures. They prove: every
+ * Contract tests against the PINNED Arcane OpenAPI (v3.1.1, ADR-002 A1) and the scrubbed lab fixtures. They prove: every
  * request the client can make exists as a GET in the spec with the permission/tier recorded in the capability map; every
  * field the allow-list schemas read exists in the pinned response schemas; fixtures satisfy the spec's `required` keys and
  * parse. A spec bump (`scripts/fork/arcane-openapi-diff.sh`) that moves any of this turns these red.
@@ -39,9 +39,11 @@ const permissionNames = new Set<string>(catalogue.flatMap((r) => r.permissions))
 
 describe("pinned spec ↔ client", () => {
     it("the pinned version constant, the spec file name/hash and the capability map agree", () => {
-        expect(spec.info.version).toBe(ARCANE_PINNED_VERSION);
-        expect(specFile).toBe(`openapi.v${ARCANE_PINNED_VERSION}.json`);
-        expect(caps.arcane_version).toBe(ARCANE_PINNED_VERSION);
+        expect(spec.info.version).toBe(ARCANE_SPEC_VERSION);
+        expect(specFile).toBe(`openapi.v${ARCANE_SPEC_VERSION}.json`);
+        expect(caps.arcane_version).toBe(ARCANE_SPEC_VERSION);
+        expect(caps.supported_major).toBe(ARCANE_SUPPORTED_MAJOR); // W29a: the gate (major only) and the capability map agree
+        expect(String(spec.info.version).split(".")[0]).toBe(String(ARCANE_SUPPORTED_MAJOR));
         const [hash] = readFileSync(path.join(DIR, `${specFile}.sha256`), "utf8").trim().split(/\s+/);
         expect(createHash("sha256").update(readFileSync(path.join(DIR, specFile))).digest("hex")).toBe(hash);
         expect(API_PREFIX).toBe(new URL(spec.servers[0].url).pathname);
@@ -115,7 +117,8 @@ describe("allow-list schemas ⊆ pinned response schemas; fixtures conform", () 
     it("API key rows: the self-test reads id/keyPrefix/kind/permissions[{permission,environmentId}] — all in the spec", () => {
         const {props, required} = dataProps(cap("auth.me.api-keys").response_schema);
         for (const k of Object.keys(ApiKeyRow.shape)) expect(Object.keys(props), k).toContain(k);
-        expect(required).toEqual(expect.arrayContaining(["id", "keyPrefix", "permissions"]));
+        expect(required).toEqual(expect.arrayContaining(["id", "keyPrefix"]));
+        expect(required).not.toContain("permissions"); // v3: `permissions` is nullable (null for personal keys): ApiKeyRow maps null → [] and the self-test then refuses the key
         const grant = resolve(resolve(props.permissions).items).properties;
         expect(Object.keys(grant).sort()).toEqual(["environmentId", "permission"]);
     });
@@ -128,5 +131,19 @@ describe("allow-list schemas ⊆ pinned response schemas; fixtures conform", () 
     });
     it("the page() helper accepts the fixture envelope of every list", () => {
         for (const [, file, schema] of cases) expect(page(schema as never).safeParse(json(path.join(FIX, file))).success, file).toBe(true);
+    });
+});
+
+describe("W29a: Arcane v3 path move", () => {
+    it("no endpoint template uses a v2 path (environments / api-keys); environments are /agents", () => {
+        for (const e of Object.values(ENDPOINTS)) expect(e.template).not.toMatch(/^\/environments|api-keys/);
+        expect(ENDPOINTS.environments.template).toBe("/agents");
+        expect(ENDPOINTS.ownKeys.template).toBe("/auth/me/apikeys");
+        for (const p of ["/environments", "/auth/me/api-keys", "/api-keys"]) expect(spec.paths[p]).toBeUndefined();
+    });
+    it("the v3 environment item has no isEdge: the schema does not declare it", () => {
+        const {props} = dataProps("PaginatedEnvironment");
+        expect(props.isEdge).toBeUndefined();
+        expect(Object.keys(EnvironmentItem.shape)).not.toContain("isEdge");
     });
 });

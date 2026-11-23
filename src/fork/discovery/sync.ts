@@ -4,7 +4,7 @@ import {z} from "zod";
 import {ForkForbiddenError, ForkNotFoundError} from "@/fork/acl";
 import {ArcaneClient} from "@/fork/arcane/client";
 import type {RefusalCode, ServiceDeps} from "@/fork/arcane/connection-service";
-import {ARCANE_PINNED_VERSION} from "@/fork/arcane/endpoints";
+import {isSupportedArcaneVersion} from "@/fork/arcane/endpoints";
 import {ArcaneError, type ArcaneErrorClass, HEALTH_FOR_CLASS } from "@/fork/arcane/errors";
 import {evaluateKeyPermissions} from "@/fork/arcane/key-policy";
 import {recordAudit} from "@/fork/audit";
@@ -173,7 +173,7 @@ async function runLocked(d: SyncDeps, conn: ConnectionDto, enabledEnvs: {id: str
             allowlist: d.allowlist ?? parseAllowlist(forkEnv().FORK_ARCANE_NET_ALLOWLIST), resolve: d.resolve, transport: d.transport, sleep: d.sleep,
         });
         const version = await client.getVersion();
-        if (version !== ARCANE_PINNED_VERSION) throw new ArcaneError("incompatible");
+        if (!isSupportedArcaneVersion(version)) throw new ArcaneError("incompatible");
         const ev = evaluateKeyPermissions(await client.listOwnerKeys(), apiKey, {allowProjectsRead: conn.allowProjectsRead});
         if (!ev.ok) throw new ArcaneError(ev.errorClass);
         partialKey = ev.partial;

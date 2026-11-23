@@ -42,7 +42,7 @@ import {loadStackDetail, loadStackList} from "@/fork/stacks/queries";
 
 /**
  * LIVE W12 test (FORK_LAB=1, loopback/docker-bridge lab ONLY): the real fork code drives the REAL lab — upstream dashboard 1.35.2 + the unchanged
- * agent 1.25.2 + MinIO + Arcane v2.17.3 — against the lab dashboard's database: scheduled grouped backup of the demo stack → RecoveryPoint with
+ * agent 1.25.2 + MinIO + Arcane v3.1.1 — against the lab dashboard's database: scheduled grouped backup of the demo stack → RecoveryPoint with
  * artifact checksums that equal an INDEPENDENT read of the MinIO objects; then injected failures (member fails, validator blocked, agent down,
  * storage down, Arcane down, held-lock bail state, revoked rights).
  *
@@ -55,7 +55,7 @@ import {loadStackDetail, loadStackList} from "@/fork/stacks/queries";
 const LAB = process.env.FORK_LAB === "1" && !!process.env.W10_LAB_DATABASE_URL;
 const URL_ = process.env.ARCANE_URL ?? "http://127.0.0.1:13552";
 const ADMIN_USER = process.env.LAB_ARCANE_ADMIN_USER ?? "arcane";
-const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "arcane-admin";
+const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "Arcane-Lab-Admin-1!";
 const LAB_DIR = process.env.W10_LAB_DIR ?? "";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const docker = (...a: string[]) => execFileSync("docker", a, {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]}).trim();
@@ -129,10 +129,10 @@ describe.skipIf(!LAB)("W14 live (M2 gate): scheduled backup → verify job → s
             token = ((await r.json()) as {data?: {token?: string}}).data?.token ?? "";
         }
         if (!token) throw new Error("lab Arcane admin login failed");
-        const old = await api("GET", "/api-keys?limit=200");
-        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w14-")) await api("DELETE", `/api-keys/${k.id}`);
+        const old = await api("GET", "/apikeys?limit=200");
+        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w14-")) await api("DELETE", `/apikeys/${k.id}`);
         const perms = [{permission: "environments:list"}, ...ENV_MINIMUM.map((permission) => ({permission, environmentId: "0"}))];
-        const m = await api("POST", "/api-keys", {name: "forklab-w14-view", description: "W12 live test, lab only", permissions: perms});
+        const m = await api("POST", "/apikeys", {name: "forklab-w14-view", description: "W12 live test, lab only", permissions: perms});
         if (m.status !== 200 || !m.json.data?.key) throw new Error(`key mint failed (${m.status})`);
         keyId = m.json.data.id as string;
         kekDir = path.join(await mkdtemp(path.join(os.tmpdir(), "w14l-kek-")), "fork-kek");
@@ -156,7 +156,7 @@ describe.skipIf(!LAB)("W14 live (M2 gate): scheduled backup → verify job → s
     afterAll(async () => {
         for (const c of ["forklab-arcane", "forklab-agent", "forklab-portabase-minio-1"]) { try { docker("start", c); } catch { /* already running */ } }
         try {
-            if (keyId) await api("DELETE", `/api-keys/${keyId}`).catch(() => undefined);
+            if (keyId) await api("DELETE", `/apikeys/${keyId}`).catch(() => undefined);
             if (pool) await q("update settings set default_notification_channel_id = null where name='system'").catch(() => undefined);
             if (pool && !process.env.W13_KEEP) {
                 await q("update \"user\" set role='admin' where id=$1", [userId]).catch(() => undefined);

@@ -2,7 +2,7 @@ import {and, eq, sql} from "drizzle-orm";
 import {z} from "zod";
 import {assertForkCapability, ForkForbiddenError, ForkNotFoundError, type ForkPrincipal} from "@/fork/acl";
 import {ArcaneClient, type ArcaneClientOptions} from "@/fork/arcane/client";
-import {ARCANE_PINNED_VERSION} from "@/fork/arcane/endpoints";
+import {ARCANE_SUPPORTED_MAJOR, isSupportedArcaneVersion} from "@/fork/arcane/endpoints";
 import {ArcaneError, HEALTH_FOR_CLASS, type ArcaneErrorClass, type HealthStatus} from "@/fork/arcane/errors";
 import {evaluateKeyPermissions} from "@/fork/arcane/key-policy";
 import {recordAudit} from "@/fork/audit";
@@ -171,7 +171,7 @@ export async function verifyConnection(
         if (c.tlsInsecure && client.target.scheme === "https") v.warnings.push(TLS_WARNING);
 
         v.version = safeVersion(await client.getVersion());
-        if (v.version !== ARCANE_PINNED_VERSION) return fail("incompatible", {warnings: [...v.warnings, `Arcane reports ${v.version}; this release was tested against ${ARCANE_PINNED_VERSION}.`]});
+        if (!isSupportedArcaneVersion(v.version)) return fail("incompatible", {warnings: [...v.warnings, `Arcane ${v.version} found; the fork needs Arcane ${ARCANE_SUPPORTED_MAJOR}.x.`]});
 
         const keys = await client.listOwnerKeys();
         const ev = evaluateKeyPermissions(keys, c.apiKey, {allowProjectsRead: c.allowProjectsRead});
@@ -282,7 +282,7 @@ export async function saveConnection(d: ServiceDeps, raw: unknown): Promise<Outc
             }
             await tx.update(forkArcaneConnection).set({
                 name: input.name, baseUrl, tlsInsecure, allowProjectsRead, healthStatus: v.state, lastErrorClass: v.errorClass, keyId: v.keyId ?? existing?.keyId ?? null,
-                pinnedApiVersion: v.version === ARCANE_PINNED_VERSION ? v.version : existing?.pinnedApiVersion ?? null, lastCheckedAt: (d.now?.() ?? new Date()), updatedAt: new Date(),
+                pinnedApiVersion: isSupportedArcaneVersion(v.version) ? v.version : existing?.pinnedApiVersion ?? null, lastCheckedAt: (d.now?.() ?? new Date()), updatedAt: new Date(),
             }).where(and(eq(forkArcaneConnection.id, id), eq(forkArcaneConnection.organizationId, organizationId)));
             if (v.ok) await persistEnvironments(tx, id, v.environments);
             await audit(d, "save", {organizationId, resourceId: id, result: "success", details: {...verificationDetails(v, cfg), created: !existing, keyReplaced: !!input.apiKey}}, tx);
@@ -310,7 +310,7 @@ export async function testConnection(d: ServiceDeps, raw: unknown): Promise<Outc
     const v = await verifyConnection(d, {...cfg, apiKey});
     const updated = await d.db.transaction(async (tx0) => {
         const tx = tx0 as unknown as ForkDb;
-        await tx.update(forkArcaneConnection).set({healthStatus: v.state, lastErrorClass: v.errorClass, lastCheckedAt: d.now?.() ?? new Date(), updatedAt: new Date(), ...(v.keyId ? {keyId: v.keyId} : {}), ...(v.version === ARCANE_PINNED_VERSION ? {pinnedApiVersion: v.version} : {})})
+        await tx.update(forkArcaneConnection).set({healthStatus: v.state, lastErrorClass: v.errorClass, lastCheckedAt: d.now?.() ?? new Date(), updatedAt: new Date(), ...(v.keyId ? {keyId: v.keyId} : {}), ...(isSupportedArcaneVersion(v.version) ? {pinnedApiVersion: v.version} : {})})
             .where(eq(forkArcaneConnection.id, conn.id));
         if (v.ok) await persistEnvironments(tx, conn.id, v.environments);
         await audit(d, "test", {organizationId, resourceId: conn.id, result: v.state === "healthy" ? "success" : "failure", details: verificationDetails(v, cfg)}, tx);

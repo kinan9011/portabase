@@ -35,7 +35,7 @@ import {loadStackDetail, loadStackList} from "@/fork/stacks/queries";
 const LAB = process.env.FORK_LAB === "1" && !!process.env.W10_LAB_DATABASE_URL;
 const URL_ = process.env.ARCANE_URL ?? "http://127.0.0.1:13552";
 const ADMIN_USER = process.env.LAB_ARCANE_ADMIN_USER ?? "arcane";
-const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "arcane-admin";
+const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "Arcane-Lab-Admin-1!";
 const LAB_DIR = process.env.W10_LAB_DIR ?? "";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -86,10 +86,10 @@ describe.skipIf(!LAB)("W10 live: materialize the demo stack through the real age
             token = ((await r.json()) as {data?: {token?: string}}).data?.token ?? "";
         }
         if (!token) throw new Error("lab Arcane admin login failed");
-        const old = await api("GET", "/api-keys?limit=200");
-        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w10-")) await api("DELETE", `/api-keys/${k.id}`);
+        const old = await api("GET", "/apikeys?limit=200");
+        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w10-")) await api("DELETE", `/apikeys/${k.id}`);
         const perms = [{permission: "environments:list"}, ...ENV_MINIMUM.map((permission) => ({permission, environmentId: "0"}))];
-        const m = await api("POST", "/api-keys", {name: "forklab-w10-view", description: "W10 live test, lab only", permissions: perms});
+        const m = await api("POST", "/apikeys", {name: "forklab-w10-view", description: "W10 live test, lab only", permissions: perms});
         if (m.status !== 200 || !m.json.data?.key) throw new Error(`key mint failed (${m.status})`);
         keyId = m.json.data.id as string;
         kekDir = path.join(await mkdtemp(path.join(os.tmpdir(), "w10l-kek-")), "fork-kek");
@@ -105,7 +105,7 @@ describe.skipIf(!LAB)("W10 live: materialize the demo stack through the real age
 
     afterAll(async () => {
         try {
-            if (keyId) await api("DELETE", `/api-keys/${keyId}`).catch(() => undefined);
+            if (keyId) await api("DELETE", `/apikeys/${keyId}`).catch(() => undefined);
             if (pool) {
                 await q("delete from databases where project_id in (select id from projects where name like 'stack:%')").catch(() => undefined);
                 await q("delete from storage_policy where project_id in (select id from projects where name like 'stack:%')").catch(() => undefined);

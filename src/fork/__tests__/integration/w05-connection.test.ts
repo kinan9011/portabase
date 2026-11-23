@@ -48,7 +48,7 @@ const save = (o: Record<string, unknown> = {}, d: ServiceDeps = deps(admin())) =
 describe("E1 save", () => {
     it("creates a connection: DTO without key, healthy, version pinned, only key-covered environments stored (no apiUrl anywhere)", async () => {
         const r = ok(await save());
-        expect(r.connection).toMatchObject({name: "arcane", baseUrl: fake.url, healthStatus: "healthy", lastErrorClass: null, pinnedApiVersion: "2.17.3", tlsInsecure: false, allowProjectsRead: false, keyId: "key-1"});
+        expect(r.connection).toMatchObject({name: "arcane", baseUrl: fake.url, healthStatus: "healthy", lastErrorClass: null, pinnedApiVersion: "3.1.1", tlsInsecure: false, allowProjectsRead: false, keyId: "key-1"});
         expect(r.connection?.lastCheckedAt).toBeInstanceOf(Date);
         expect(r.verification?.environments).toEqual([{externalId: "0", name: "local", reachable: true, errorClass: null}]);
         const envs = (await q(w, "select external_id, name, enabled, host_role from fork_arcane_environment")).rows;
@@ -147,7 +147,7 @@ describe("E1 test / state mapping", () => {
         await run(() => { fake.state.containerStatus["0"] = 403; }, "degraded", "permission"); // manager + key fine, one environment refuses ⇒ degraded, class says why
         await run(() => { fake.state.containerStatus["0"] = 502; }, "degraded", "unreachable"); // remote environment down (Arcane answers 502)
         await run(() => { fake.state.containerStatus = {}; fake.state.version = "9.9.9"; }, "degraded", "incompatible");
-        await run(() => { fake.state.version = "2.17.3"; fake.state.grants.push({permission: "volumes:read", environmentId: "0"}); }, "auth_failed", "key_too_broad");
+        await run(() => { fake.state.version = "3.1.1"; fake.state.grants.push({permission: "volumes:read", environmentId: "0"}); }, "auth_failed", "key_too_broad");
         await run(() => { fake.state.grants.pop(); fake.state.grants = fake.state.grants.filter((g) => g.permission !== "networks:list"); }, "degraded", "partial");
         await run(() => { fake.state.grants = [{permission: "environments:list", environmentId: null}, ...MIN_PERMS("0")]; fake.state.validKey = "arc_FAKEPFX1_ROTATED_ELSEWHERE_1"; }, "auth_failed", "invalid_key");
         await run(() => { fake.state.validKey = "arc_FAKEPFX1_SECRETSECRETSECRET"; fake.state.forceStatus = 503; }, "unreachable", "unreachable");
@@ -362,5 +362,26 @@ describe("D21 self-check gate, rate limit", () => {
         expect((await auditRows()).some((a) => a.d?.reason === "rate-limited")).toBe(true);
         ok(await disconnect(deps(admin()), {connectionId: c.id})); // separate bucket
         expect(fake.requests.length).toBeGreaterThan(0);
+    });
+});
+
+describe("W29a: Arcane 3.x only", () => {
+    const saved = async () => { const c = ok(await save()).connection; if (!c) throw new Error("no connection"); return c.id; };
+    it("a v2 Manager is refused as incompatible with the 'needs Arcane 3.x' copy, and nothing but /version is requested", async () => {
+        const id = await saved();
+        fake.state.version = "2.17.3";
+        fake.requests.length = 0;
+        const r = ok(await testConnection(deps(admin(), {rate: () => ({ok: true})}), {connectionId: id}));
+        expect(r.connection).toMatchObject({healthStatus: "degraded", lastErrorClass: "incompatible"});
+        expect(r.verification?.warnings).toContain("Arcane 2.17.3 found; the fork needs Arcane 3.x.");
+        expect(fake.requests.map((x) => x.path)).toEqual(["/api/version"]); // no scoped call is attempted against a manager whose paths we do not know
+    });
+    it("a newer 3.x minor is accepted (major-only gate) and its version is what gets stored", async () => {
+        const id = await saved();
+        fake.state.version = "v3.9.9";
+        const r = ok(await testConnection(deps(admin(), {rate: () => ({ok: true})}), {connectionId: id}));
+        expect(r.connection).toMatchObject({healthStatus: "healthy", lastErrorClass: null, pinnedApiVersion: "3.9.9"});
+        fake.state.version = "4.0.0";
+        expect(ok(await testConnection(deps(admin(), {rate: () => ({ok: true})}), {connectionId: id})).connection).toMatchObject({healthStatus: "degraded", lastErrorClass: "incompatible"});
     });
 });

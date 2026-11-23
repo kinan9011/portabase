@@ -7,18 +7,18 @@ import {normalizeEnvironment} from "@/fork/inventory/normalize";
 import {parseInventoryStrict} from "@/fork/inventory/schema";
 
 /**
- * W07 contract tests vs the PINNED Arcane spec (v2.17.3, ADR-002 A1): what the discovery sync + normaliser rely on beyond W05's
+ * W07 contract tests vs the PINNED Arcane spec (v3.1.1, ADR-002 A1): what the discovery sync + normaliser rely on beyond W05's
  * schema-key proofs — the sync's request set, offset pagination, the spec hash recorded in every inventory, and that real (pinned,
  * scrubbed) payloads normalise into schema-valid inventories. A spec bump that changes any of this turns these red.
  */
 const DIR = path.join(process.cwd(), "dev/fork-lab/arcane");
 // biome-ignore lint/suspicious/noExplicitAny: parsed OpenAPI document
-const spec: any = JSON.parse(readFileSync(path.join(DIR, "openapi.v2.17.3.json"), "utf8"));
+const spec: any = JSON.parse(readFileSync(path.join(DIR, "openapi.v3.1.1.json"), "utf8"));
 const SYNC_ENDPOINTS = ["version", "ownKeys", "environments", "projects", "containers", "volumes", "networks", "images"] as const;
 
 describe("sync request set ⊂ pinned spec", () => {
     it("the spec hash recorded in every inventory is the pinned file's hash", () => {
-        expect(readFileSync(path.join(DIR, "openapi.v2.17.3.json.sha256"), "utf8").trim().split(/\s+/)[0]).toBe(ARCANE_OPENAPI_SHA256);
+        expect(readFileSync(path.join(DIR, "openapi.v3.1.1.json.sha256"), "utf8").trim().split(/\s+/)[0]).toBe(ARCANE_OPENAPI_SHA256);
     });
     it("every endpoint the sync can call is a GET in the spec; the paged ones accept limit + start (offset paging, ADR-002 §1)", () => {
         for (const name of SYNC_ENDPOINTS) {
@@ -40,9 +40,9 @@ describe("sync request set ⊂ pinned spec", () => {
 });
 
 describe("pinned payloads normalise into schema-valid, stable inventories", () => {
-    it("the scrubbed lab fixtures (real Arcane v2.17.3 responses) → strict-valid inventory v1 that survives a JSON round trip", async () => {
+    it("the scrubbed lab fixtures (real Arcane v3.1.1 responses) → strict-valid inventory v1 that survives a JSON round trip", async () => {
         const l = await discoveredFrom();
-        const r = normalizeEnvironment({connectionId: "00000000-0000-4000-8000-000000000001", environmentId: "0", arcaneVersion: "2.17.3", capturedAt: new Date("2026-11-07T00:00:00Z"), ...l, networks: [...l.networks, LAB_PROXY]});
+        const r = normalizeEnvironment({connectionId: "00000000-0000-4000-8000-000000000001", environmentId: "0", arcaneVersion: "3.1.1", capturedAt: new Date("2026-11-07T00:00:00Z"), ...l, networks: [...l.networks, LAB_PROXY]});
         expect(r.stacks).toHaveLength(1);
         const inv = r.stacks[0].inventory;
         expect(parseInventoryStrict(JSON.parse(JSON.stringify(inv)))).toEqual(inv);
@@ -50,7 +50,7 @@ describe("pinned payloads normalise into schema-valid, stable inventories", () =
         expect(Buffer.byteLength(JSON.stringify(inv))).toBeLessThan(64 * 1024); // fixtures: a 2-service stack is a few KB (ADR-004 §7 budget: ≤ 1 MiB)
     });
     it("container `mounts[].type` values the normaliser understands are the ones the spec/fixtures use", () => {
-        const item = spec.components.schemas.DockerContainerContainerPaginatedResponse ?? {};
+        const item = spec.components.schemas.ContainerPaginatedResponse ?? {};
         expect(JSON.stringify(item).length).toBeGreaterThan(10); // schema exists under the name the capability map pins
     });
 });

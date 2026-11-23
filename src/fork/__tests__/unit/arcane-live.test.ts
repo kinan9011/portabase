@@ -18,13 +18,13 @@ import {parseAllowlist} from "@/fork/net/guard";
 const LAB = process.env.FORK_LAB === "1"; // captured at load: setup-unit clears FORK_* env after each test
 const URL_ = process.env.ARCANE_URL ?? "http://127.0.0.1:13552";
 const ADMIN_USER = process.env.LAB_ARCANE_ADMIN_USER ?? "arcane";
-const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "arcane-admin";
+const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "Arcane-Lab-Admin-1!";
 const allowlist = parseAllowlist("127.0.0.1");
 const g = (permission: string) => ({permission});
 const e = (permission: string, environmentId = "0") => ({permission, environmentId});
 const MIN = () => [g("environments:list"), ...ENV_MINIMUM.map((p) => e(p))];
 
-describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v2.17.3", () => {
+describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v3.1.1", () => {
     let token = "";
     const minted: string[] = [];
     const api = async (method: string, p: string, body?: unknown, bearer = token) => {
@@ -32,7 +32,7 @@ describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v2.17.3", () => {
         return {status: r.status, json: (await r.json().catch(() => ({}))) as {data?: {id?: string; key?: string}}};
     };
     const mint = async (name: string, permissions: unknown[]) => {
-        const r = await api("POST", "/api-keys", {name: `forklab-w05-${name}`, description: "W05 live test, lab only", permissions});
+        const r = await api("POST", "/apikeys", {name: `forklab-w05-${name}`, description: "W05 live test, lab only", permissions});
         if (r.status !== 200 || !r.json.data?.key) throw new Error(`key mint failed (${r.status})`);
         minted.push(r.json.data.id as string);
         return r.json.data.key;
@@ -47,16 +47,16 @@ describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v2.17.3", () => {
             token = ((await r.json()) as {data?: {token?: string}}).data?.token ?? "";
         }
         if (!token) throw new Error("lab admin login failed (lab Arcane up? default admin unchanged?)");
-        const old = await api("GET", "/api-keys?limit=200");
-        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w05-")) await api("DELETE", `/api-keys/${k.id}`);
+        const old = await api("GET", "/apikeys?limit=200");
+        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w05-")) await api("DELETE", `/apikeys/${k.id}`);
     }, 150_000);
-    afterAll(async () => { for (const id of minted) await api("DELETE", `/api-keys/${id}`).catch(() => undefined); });
+    afterAll(async () => { for (const id of minted) await api("DELETE", `/apikeys/${id}`).catch(() => undefined); });
 
     it("version matches the pinned contract; key self-test finds OUR row by keyPrefix among the owner's keys and accepts the minimum", async () => {
         const key = await mint("min", MIN());
         await mint("sibling-broad", [...MIN(), e("containers:read")]); // another key of the same owner: listed too, must be ignored
         const c = await client(key);
-        expect(await c.getVersion()).toBe("2.17.3"); // the lab answers "v2.17.3"; the adapter normalises
+        expect(await c.getVersion()).toBe("3.1.1"); // the lab answers "v3.1.1"; the adapter normalises
         const rows = await c.listOwnerKeys();
         const ev = evaluateKeyPermissions(rows, key, {allowProjectsRead: false});
         expect(ev).toMatchObject({ok: true, keyId: minted[0], environmentIds: ["0"], partial: false}); // own row = the first minted key, found by keyPrefix
@@ -66,7 +66,7 @@ describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v2.17.3", () => {
     it("verifyConnection (the save/test core) = healthy against the lab, GET only", async () => {
         const key = await mint("verify", MIN());
         const v = await verifyConnection({allowlist}, {baseUrl: URL_, apiKey: key, tlsInsecure: false, allowProjectsRead: false});
-        expect(v).toMatchObject({ok: true, state: "healthy", errorClass: null, version: "2.17.3"});
+        expect(v).toMatchObject({ok: true, state: "healthy", errorClass: null, version: "3.1.1"});
         expect(v.environments).toEqual([{externalId: "0", name: expect.any(String), reachable: true, errorClass: null}]);
         expect(v.warnings.join(" ")).toContain("allow-list"); // loopback was permitted by the operator allow-list, visibly
     }, 60_000);
@@ -96,7 +96,7 @@ describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v2.17.3", () => {
     it("pagination with the lab's real server: limit=100 offset loop returns every volume", async () => {
         const c = await client(await mint("page", MIN()));
         const volumes = await c.listVolumes("0");
-        const raw = await fetch(`${URL_}/api/environments/0/volumes?limit=1000`, {headers: {"x-api-key": await mint("page2", MIN())}});
+        const raw = await fetch(`${URL_}/api/agents/0/volumes?limit=1000`, {headers: {"x-api-key": await mint("page2", MIN())}});
         const total = ((await raw.json()) as {data: unknown[]}).data.length;
         expect(volumes.length).toBe(total);
     }, 60_000);
@@ -132,7 +132,7 @@ describe.skipIf(!LAB)("arcane-live — adapter vs lab Arcane v2.17.3", () => {
     it("error mapping against real status codes: invalid key → 401 invalid_key; env-scoped key on another environment → 403 permission with the exact name", async () => {
         const bad = await client("arc_0000000000000000000000000000000000000000");
         await expect(bad.listVolumes("0")).rejects.toMatchObject({errorClass: "invalid_key", status: 401});
-        const envEnvs = (await api("GET", "/environments")).json as unknown as {data: {id: string}[]};
+        const envEnvs = (await api("GET", "/agents")).json as unknown as {data: {id: string}[]};
         const other = envEnvs.data.find((x) => x.id !== "0");
         const key = await mint("scoped", MIN());
         const c = await client(key);

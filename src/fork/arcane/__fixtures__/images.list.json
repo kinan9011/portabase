@@ -18,7 +18,8 @@
       "size": 423832583,
       "tag": "17-alpine",
       "updateInfo": {
-        "checkTime": "2026-11-06T22:00:09.945960893Z",
+        "blocked": false,
+        "checkTime": "2026-11-23T19:42:25.083114028Z",
         "currentDigest": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
         "currentVersion": "17-alpine",
         "error": "",
@@ -31,13 +32,18 @@
       },
       "usedBy": [
         {
-          "id": "b6f49477-35ca-4ac0-bc4a-a9b639d8eb9f",
+          "id": "834bedac-d610-46ce-a3ff-1a8df5afc365",
           "name": "forklab-demo",
           "type": "project"
         },
         {
           "name": "forklab-portabase",
           "type": "project"
+        },
+        {
+          "id": "da686e5d09a1",
+          "name": "w29a-pg",
+          "type": "container"
         }
       ],
       "virtualSize": -1
@@ -46,9 +52,10 @@
   "maxImageUploadSize": 500,
   "pagination": {
     "currentPage": 1,
-    "grandTotalItems": 40,
+    "grandTotalItems": 76,
+    "hasNextPage": false,
     "itemsPerPage": 100,
-    "totalItems": 40,
+    "totalItems": 76,
     "totalPages": 1
   },
   "success": true

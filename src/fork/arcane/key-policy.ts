@@ -4,7 +4,7 @@ import type {ApiKeyRowT} from "@/fork/arcane/schemas";
 
 /**
  * Permission self-test of the stored Arcane key (ADR-002 A7, ADR-005 B2-E, W05).
- * Input: the rows of `GET /auth/me/api-keys` (the OWNER's keys) and the plaintext key. The key's own row is the one whose
+ * Input: the rows of `GET /auth/me/apikeys` (the OWNER's keys) and the plaintext key. The key's own row is the one whose
  * non-secret `keyPrefix` is a prefix of the key. Rule: the grant set must equal the list-only minimum — global
  * `environments:list`, plus, for every environment the key covers, the five env-scoped `*:list` permissions — optionally
  * plus `projects:read` (tier 2, only when the connection opted in). Anything else is refused with the exact names; we
