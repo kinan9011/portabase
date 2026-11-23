@@ -6,6 +6,9 @@ Upstream files carry one-line hooks marked `FORK(stack-recovery): Pnn`, each lis
 
 Plan, ADRs, patch registry, runbooks: the project vault `~/Documents/Kinan-Obs/Developing/Projects/portabase/` (start at `00-Index.md`).
 
+## Releases (images)
+Tag main as `<upstream version>-fork.<n>` (e.g. `git tag -a 1.36.3-fork.1 -m 1.36.3-fork.1 && git push origin 1.36.3-fork.1`; the version part must equal `package.json`). `.github/workflows/fork-release.yml` then publishes `ghcr.io/kinan9011/portabase:{<tag>,<version>-fork,latest}` (amd64+arm64) and a GitHub release, using `GITHUB_TOKEN` only. New upstream sync => `<new version>-fork.1`; fork-only fix => bump `.n`. First publish: set the GHCR package to Public once (GitHub -> Packages).
+
 ## Everyday commands
 ```sh
 bash scripts/fork/check-patches.sh        # markers <-> registry
