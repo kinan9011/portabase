@@ -42,7 +42,7 @@ describe("lab demo stack (fixtures through the real client mapping)", () => {
         // mounts: named volumes, binds, one anonymous volume (the Postgres image VOLUME in `web`)
         const kinds = inv.mounts.map((m) => `${m.kind}:${m.volume_name ?? m.host_path_hint}`).sort();
         expect(kinds).toEqual([
-            "anonymous_volume:bc912505cd5f", "bind:/srv/fork-lab/demo-stack/uploads", "bind:/srv/fork-lab/demo-stack/web/handle.sh", "bind:/srv/fork-lab/demo-stack/web/serve.sh",
+            "anonymous_volume:ad1a299b3b4d", "bind:/srv/fork-lab/demo-stack/uploads", "bind:/srv/fork-lab/demo-stack/web/handle.sh", "bind:/srv/fork-lab/demo-stack/web/serve.sh",
             "named_volume:forklab-demo_appdata", "named_volume:forklab-demo_pgdata",
         ]);
         expect(inv.mounts.find((m) => m.host_path_hint?.endsWith("/uploads"))).toMatchObject({rw: false, ownership: "unknown", consumers: ["web"]});

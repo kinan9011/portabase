@@ -215,8 +215,8 @@ describe("spike.sh static guards", () => {
         const re = readFileSync(path.join(DIR, "remote-env.sh"), "utf8");
         const r = spawnSync("bash", [path.join(DIR, "remote-env.sh")], {env: {...process.env, ARCANE_URL: "http://example.com:3552"}, encoding: "utf8"});
         expect(r.status).toBe(2);
-        expect(re).not.toMatch(/>\s*\S*token|tee |echo[^\n]*AGENT_KEY/i);
-        expect(re).toMatch(/LAB_ARCANE_AGENT_TOKEN="\$AGENT_KEY" docker compose/);
+        expect(re).not.toMatch(/>\s*\S*token|tee |echo[^\n]*(ETOK|AGENT_KEY)/i);
+        expect(re).toMatch(/LAB_ARCANE_AGENT_TOKEN="\$ETOK" docker compose/); // W29a (v3): the one-use enrollment token goes only through the process environment
     });
 
     it("sends only GET with a scoped key; the admin bearer is confined to admin_call", () => {
@@ -227,13 +227,13 @@ describe("spike.sh static guards", () => {
         expect(rest.match(/Authorization: Bearer/g)).toBeNull();
         // every `-X <verb>` outside admin_call is the single, deliberate negative probe (POST with the read-only key)
         expect([...rest.matchAll(/-X (\w+)/g)].map((m) => m[1])).toEqual(["POST"]);
-        expect(rest).toMatch(/-H "X-API-Key: \$KEY1" "\$API\/environments\/\$ENV_ID\/test"/);
+        expect(rest).toMatch(/-H "X-API-Key: \$KEY1" "\$API\/agents\/\$ENV_ID\/test"/);
     });
 
     it("never prints or stores the lab secret value and deletes the keys it mints", () => {
         expect(script).not.toMatch(/echo[^\n]*\$SECRET|printf[^\n]*\$SECRET/);
         expect(script).toMatch(/trap cleanup EXIT/);
-        expect(script).toMatch(/DELETE "\/api-keys\/\$id"/);
+        expect(script).toMatch(/DELETE "\/apikeys\/\$id"/);
     });
 
     it("the minimum key grants list permissions only", () => {
@@ -284,11 +284,11 @@ describe("arcane-openapi-diff.sh", () => {
 
     it("changed permission-bearing parameter on an operation → 1", () => {
         const f = mutate((s) => {
-            s.paths["/environments/{id}/containers"].get.parameters.push({name: "extra", in: "query", schema: {type: "string"}});
+            s.paths["/agents/{id}/containers"].get.parameters.push({name: "extra", in: "query", schema: {type: "string"}});
         });
         const r = run(specPath, f);
         expect(r.status).toBe(1);
-        expect(r.stdout).toMatch(/op GET \/environments\/\{id\}\/containers/);
+        expect(r.stdout).toMatch(/op GET \/agents\/\{id\}\/containers/);
     });
 
     it("bad usage / unreadable input → 2", () => {

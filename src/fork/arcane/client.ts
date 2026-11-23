@@ -112,7 +112,7 @@ export class ArcaneClient implements DiscoveryProvider {
             const r = await this.get(name, ids, schema, {limit: PAGE_LIMIT, start});
             out.push(...(r.data as z.output<S>[]));
             const total = r.pagination?.totalItems;
-            if (r.data.length < PAGE_LIMIT || (typeof total === "number" && start + r.data.length >= total)) return out;
+            if (r.data.length < PAGE_LIMIT || (typeof total === "number" && total >= 0 && start + r.data.length >= total)) return out; // total < 0 = "unknown" (Arcane v3 on some lists): only a short page ends the loop
         }
         throw new ArcaneError("bad_response", {message: "Arcane returned more pages than the adapter will read."});
     }
@@ -128,7 +128,7 @@ export class ArcaneClient implements DiscoveryProvider {
         return this.get("version", {}, VersionResponse, {}, false);
     }
 
-    /** `GET /auth/me/api-keys` — the owner's keys (permission self-test input; the caller keeps only its own row). */
+    /** `GET /auth/me/apikeys` — the owner's keys (permission self-test input; the caller keeps only its own row). */
     async listOwnerKeys(): Promise<ApiKeyRowT[]> {
         const r = await this.get("ownKeys", {}, page(ApiKeyRow));
         return r.data;
@@ -137,7 +137,7 @@ export class ArcaneClient implements DiscoveryProvider {
     // ---- DiscoveryProvider -----------------------------------------------------------------------------------------------
     async listEnvironments(): Promise<DiscoveredEnvironment[]> {
         const rows = await this.listAll("environments", {}, EnvironmentItem);
-        return rows.map((e) => ({id: e.id, name: e.name, status: e.status, enabled: e.enabled, isEdge: e.isEdge, lastSeen: e.lastSeen}));
+        return rows.map((e) => ({id: e.id, name: e.name, status: e.status, enabled: e.enabled, lastSeen: e.lastSeen}));
     }
 
     async testEnvironment(environmentId: string): Promise<EnvironmentTestResult> {
@@ -145,7 +145,7 @@ export class ArcaneClient implements DiscoveryProvider {
         const envs = await this.listEnvironments();
         const found = envs.find((e) => e.id === environmentId);
         if (!found) throw new ArcaneError("not_found", {message: "That environment is not visible to the key."});
-        // Reachability proof = one scoped tier-1 list call (POST /environments/{id}/test needs environments:read and is a POST).
+        // Reachability proof = one scoped tier-1 list call (POST /agents/{id}/test needs environments:read and is a POST).
         await this.get("containers", ids, page(ContainerItem), {limit: 1, start: 0});
         return {environmentId, status: found.status, reachable: true};
     }

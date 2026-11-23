@@ -11,7 +11,7 @@ import {RestorePlanV1} from "@/fork/restore/schema";
 import {createRestorePlan, type RestoreDeps} from "@/fork/restore/service";
 
 /**
- * Lab-shape: the inventory is produced by the REAL ingest path (scrubbed lab Arcane v2.17.3 captures → normaliser), the member sources by the REAL
+ * Lab-shape: the inventory is produced by the REAL ingest path (scrubbed lab Arcane v3.1.1 captures → normaliser), the member sources by the REAL
  * materializer planner, and the plan by the real service. Assertions are on codes / kinds, never on fixture text.
  */
 let t: W04Db; let pool: Pool;
@@ -21,7 +21,7 @@ afterAll(async () => { await t?.drop(); });
 describe("restore plan from a lab-derived inventory", () => {
     it("every materialized source gets exactly one action of the matching kind; the plan is stored, hash-bound and honest about what is deferred", async () => {
         const l = await discoveredFrom();
-        const norm = normalizeEnvironment({connectionId: "00000000-0000-4000-8000-000000000001", environmentId: "0", arcaneVersion: "2.17.3", capturedAt: new Date("2026-11-07T00:00:00Z"), ...l, networks: [...l.networks, LAB_PROXY]});
+        const norm = normalizeEnvironment({connectionId: "00000000-0000-4000-8000-000000000001", environmentId: "0", arcaneVersion: "3.1.1", capturedAt: new Date("2026-11-07T00:00:00Z"), ...l, networks: [...l.networks, LAB_PROXY]});
         const inv = norm.stacks[0].inventory;
         const project = inv.stack.compose_project;
         const org = await seedOrg(pool); const admin = await seedUser(pool);

@@ -1,4 +1,4 @@
-import {ARCANE_PINNED_VERSION} from "@/fork/arcane/endpoints";
+import {ARCANE_SUPPORTED_MAJOR} from "@/fork/arcane/endpoints";
 import type {ArcaneErrorClass} from "@/fork/arcane/errors";
 import type {ConsistencyFacet, Deletable, DirectiveCode, ItemKind, ItemStatus, PrimaryState, ReasonCode} from "@/fork/completeness/types";
 import type {HostRole} from "@/fork/db/enums";
@@ -30,7 +30,7 @@ export const CONNECTION_STATE_LABELS: Record<ConnectionState, StateLabel> = {
     invalid_credentials: {label: "Invalid credentials", tone: "danger", description: "Arcane did not accept the stored key, or Portabase refuses it. Discovery is paused."},
     insufficient_permission: {label: "Insufficient permission", tone: "danger", description: "The key lacks a permission discovery needs. Discovery is paused for the affected environments."},
     unreachable: {label: "Unreachable", tone: "danger", description: "Portabase could not complete a request to Arcane. Stored inventory is kept."},
-    incompatible_api: {label: "Incompatible API", tone: "warning", description: `This release was tested against Arcane ${ARCANE_PINNED_VERSION}. Discovery is paused until a compatible version is used.`},
+    incompatible_api: {label: "Incompatible API", tone: "warning", description: `This release needs Arcane ${ARCANE_SUPPORTED_MAJOR}.x. Discovery is paused until the Manager runs a ${ARCANE_SUPPORTED_MAJOR}.x version.`},
 };
 
 /** Alert shown above the card for the problem states. Keyed by the persisted `last_error_class` (W05, ADR-012 S7). */
@@ -45,7 +45,7 @@ export const CONNECTION_ERROR_COPY: Record<ArcaneErrorClass, AlertCopy> = {
     tls: {title: "The TLS certificate could not be verified", body: "Use a certificate this server trusts. Turning verification off is possible per connection but lets anyone on the network path read the key."},
     blocked_url: {title: "This address is not allowed", body: "Portabase connects to public HTTPS addresses. A private or loopback Arcane needs an entry in the server's operator allow-list (FORK_ARCANE_NET_ALLOWLIST); cloud metadata addresses are never allowed."},
     rate_limited: {title: "Arcane is rate limiting requests", body: "Arcane answered 429 too many times. Wait a minute and run Test connection again."},
-    incompatible: {title: "Unsupported Arcane version", body: `This release was tested against Arcane ${ARCANE_PINNED_VERSION}. Discovery is paused until the Manager runs that version.`},
+    incompatible: {title: "Unsupported Arcane version", body: `This release needs Arcane ${ARCANE_SUPPORTED_MAJOR}.x. Discovery is paused until the Manager runs a ${ARCANE_SUPPORTED_MAJOR}.x version (Arcane 2.x paths no longer exist in 3.x; upgrade the Manager and re-enroll its agents).`},
     bad_response: {title: "Arcane answered in an unexpected format", body: "The Arcane API may have changed. Discovery is paused; nothing was changed in Portabase."},
     not_found: {title: "Arcane no longer knows a resource", body: "An environment or key Portabase expected is gone. Run Test connection; environments missing from Arcane stay listed as stale."},
 };

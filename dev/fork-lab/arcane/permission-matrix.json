@@ -1,11 +1,5 @@
 [
   {
-    "permission": "containers:edit",
-    "allows": [
-      "env.list"
-    ]
-  },
-  {
     "permission": "containers:list",
     "allows": [
       "cont.list",
@@ -15,6 +9,9 @@
   {
     "permission": "containers:logs",
     "allows": [
+      "cont.edit-config",
+      "cont.get",
+      "cont.list",
       "env.list"
     ]
   },
@@ -23,13 +20,22 @@
     "allows": [
       "cont.edit-config",
       "cont.get",
+      "cont.list",
       "env.list"
     ]
   },
   {
-    "permission": "dashboard:read",
+    "permission": "containers:update",
     "allows": [
-      "env.list"
+      "cont.edit-config",
+      "cont.get",
+      "cont.list",
+      "env.list",
+      "img.get",
+      "img.list",
+      "net.list",
+      "vol.list",
+      "vol.sizes"
     ]
   },
   {
@@ -56,7 +62,8 @@
     "permission": "images:read",
     "allows": [
       "env.list",
-      "img.get"
+      "img.get",
+      "img.list"
     ]
   },
   {
@@ -71,6 +78,7 @@
     "allows": [
       "env.list",
       "net.get",
+      "net.list",
       "net.topology"
     ]
   },
@@ -84,7 +92,13 @@
   {
     "permission": "projects:logs",
     "allows": [
-      "env.list"
+      "env.list",
+      "proj.compose",
+      "proj.get",
+      "proj.list",
+      "proj.runtime",
+      "proj.workspace",
+      "proj.workspace.file"
     ]
   },
   {
@@ -93,6 +107,7 @@
       "env.list",
       "proj.compose",
       "proj.get",
+      "proj.list",
       "proj.runtime",
       "proj.workspace",
       "proj.workspace.file"
@@ -101,7 +116,13 @@
   {
     "permission": "projects:update",
     "allows": [
-      "env.list"
+      "env.list",
+      "proj.compose",
+      "proj.get",
+      "proj.list",
+      "proj.runtime",
+      "proj.workspace",
+      "proj.workspace.file"
     ]
   },
   {
@@ -113,7 +134,13 @@
   {
     "permission": "volumes:backup",
     "allows": [
-      "env.list"
+      "env.list",
+      "vol.get",
+      "vol.list",
+      "vol.sizes",
+      "vol.usage",
+      "vol.workspace",
+      "vol.workspace.file"
     ]
   },
   {
@@ -129,6 +156,8 @@
     "allows": [
       "env.list",
       "vol.get",
+      "vol.list",
+      "vol.sizes",
       "vol.usage",
       "vol.workspace",
       "vol.workspace.file"

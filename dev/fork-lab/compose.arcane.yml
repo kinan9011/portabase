@@ -1,19 +1,20 @@
-# Disposable Arcane (Docker management UI) manager + agent for the fork lab (W02). Lab only: 127.0.0.1.
-# Arcane is the *discovery* source for later waves (read-only API key); W02 only proves it runs beside the demo stack.
+# Disposable Arcane (Docker management UI) manager + agent for the fork lab (W02, v3 since W29a). Lab only: 127.0.0.1.
+# Arcane is the *discovery* source (read-only API key). v3: env vars are ARCANE_*-prefixed (the old names abort startup),
+# agents always dial OUT to the manager (no direct mode, the agent publishes no port), first-run admin: arcane/lab-admin.sh.
 name: forklab-arcane
 services:
   arcane:
-    image: getarcaneapp/manager:latest@sha256:2e0dc9f5ef03599181a49baf6470055d82e24d9cb15bbc62498ea642c0f882a7
+    image: ghcr.io/getarcaneapp/manager:v3.1.1@sha256:f12cfe86238b892956d945681613e9056676ca0cda0d980abacad033ebb72bee
     container_name: forklab-arcane
     ports: ["127.0.0.1:13552:3552"]
     environment:
-      ENCRYPTION_KEY: ${LAB_ARCANE_ENCRYPTION_KEY:?run lab.sh up}
-      APP_URL: http://127.0.0.1:13552
+      ARCANE_ENCRYPTION_KEY: ${LAB_ARCANE_ENCRYPTION_KEY:?run lab.sh up}
+      ARCANE_APP_URL: http://127.0.0.1:13552
       TZ: UTC
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock # accepted lab risk: Docker-admin (see 05-Security-Model, W02)
       - arcane-data:/app/data
-      # Arcane 2.17.3 watches /app/data/projects (ARCANE_PROJECTS_DIRECTORY is NOT honoured, W03): mount the demo stack there so it becomes an Arcane project
+      # Arcane watches /app/data/projects (the v3 default projects dir): mount the demo stack there so it becomes an Arcane project
       - ./demo-stack:/app/data/projects/forklab-demo
     cgroup: host
     healthcheck:
@@ -25,15 +26,16 @@ services:
     networks: [forklab_net]
 
   arcane-agent:
-    # Optional remote-environment agent; needs a token minted in the manager UI (see README). Not started by default.
-    image: getarcaneapp/agent:latest@sha256:3005364d5aa603a8fe8b51bee26413b473965c3c2dc6c152b0016dd1cdda1cf4
+    # Optional remote-environment agent. v3: the agent enrolls with an ENROLLMENT TOKEN (arcane/remote-env.sh mints it) and
+    # dials out to the manager over a tunnel; nothing connects in. Not started by default.
+    image: ghcr.io/getarcaneapp/agent:v3.1.1@sha256:63e9ed625daa26fb189fc1e52b0d96634c44b3668f831ecf5e07358f40ba8d73
     profiles: [arcane-agent]
     container_name: forklab-arcane-agent
     environment:
       ARCANE_AGENT: "true"
       ARCANE_AGENT_TOKEN: ${LAB_ARCANE_AGENT_TOKEN:-}
-      AGENT_TOKEN: ${LAB_ARCANE_AGENT_TOKEN:-} # Arcane 2.17.3 direct mode reads AGENT_TOKEN (W03); ARCANE_AGENT_TOKEN kept for older images
       ARCANE_MANAGER_API_URL: http://forklab-arcane:3552
+      ARCANE_AGENT_TRANSPORT: auto
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - arcane-agent-data:/app/data

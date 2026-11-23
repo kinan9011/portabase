@@ -21,7 +21,7 @@ describe.skipIf(!LAB)("arcane-live — connection use-cases against the lab", ()
         return (await r.json().catch(() => ({}))) as {data?: {id?: string; key?: string}};
     };
     const mint = async (name: string) => {
-        const r = await api("POST", "/api-keys", {name: `forklab-w05-${name}`, description: "W05 live connection test, lab only", permissions: PERMS});
+        const r = await api("POST", "/apikeys", {name: `forklab-w05-${name}`, description: "W05 live connection test, lab only", permissions: PERMS});
         minted.push(r.data!.id!);
         return r.data!.key!;
     };
@@ -30,20 +30,20 @@ describe.skipIf(!LAB)("arcane-live — connection use-cases against the lab", ()
         w = await freshForkDb();
         org = await seedOrg(w.pool, "solo");
         for (let i = 0; i < 2 && !token; i++) {
-            const r = await fetch(`${URL_}/api/auth/login`, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({username: process.env.LAB_ARCANE_ADMIN_USER ?? "arcane", password: process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "arcane-admin"})});
+            const r = await fetch(`${URL_}/api/auth/login`, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({username: process.env.LAB_ARCANE_ADMIN_USER ?? "arcane", password: process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "Arcane-Lab-Admin-1!"})});
             if (r.status === 429) { await new Promise((res) => setTimeout(res, (Number(r.headers.get("retry-after")) || 60) * 1000)); continue; }
             token = ((await r.json()) as {data?: {token?: string}}).data?.token ?? "";
         }
         if (!token) throw new Error("lab admin login failed");
     }, 150_000);
-    afterAll(async () => { for (const id of minted) await api("DELETE", `/api-keys/${id}`).catch(() => undefined); await w?.drop(); });
+    afterAll(async () => { for (const id of minted) await api("DELETE", `/apikeys/${id}`).catch(() => undefined); await w?.drop(); });
 
     it("save → test → rotate → disconnect", async () => {
         const d: ServiceDeps = {db: w.db, principal: {userId: "00000000-0000-4000-8000-0000000000cc", systemRole: "admin", memberships: [{organizationId: org, role: "owner"}]},
             kekDir: path.join(await mkdtemp(path.join(os.tmpdir(), "w05-live-kek-")), "fork-kek"), allowlist: parseAllowlist("127.0.0.1"), assertConfigAllowed: async () => {}};
         const key1 = await mint("conn-1");
         const saved = await saveConnection(d, {name: "lab", baseUrl: URL_, apiKey: key1});
-        expect(saved).toMatchObject({ok: true, connection: {healthStatus: "healthy", pinnedApiVersion: "2.17.3"}});
+        expect(saved).toMatchObject({ok: true, connection: {healthStatus: "healthy", pinnedApiVersion: "3.1.1"}});
         const id = (saved as {connection: {id: string}}).connection.id;
         expect((await q(w, "select external_id, name from fork_arcane_environment")).rows.map((r) => r.external_id)).toEqual(["0"]);
         expect(await testConnection(d, {connectionId: id})).toMatchObject({ok: true, verification: {state: "healthy", environments: [{externalId: "0", reachable: true}]}});

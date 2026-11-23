@@ -19,7 +19,7 @@ import {freshForkDb, seedOrg, type W04Db} from "@/fork/__tests__/w04-helpers";
 const LAB = process.env.FORK_LAB === "1";
 const URL_ = process.env.ARCANE_URL ?? "http://127.0.0.1:13552";
 const ADMIN_USER = process.env.LAB_ARCANE_ADMIN_USER ?? "arcane";
-const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "arcane-admin";
+const ADMIN_PASS = process.env.LAB_ARCANE_ADMIN_PASSWORD ?? "Arcane-Lab-Admin-1!";
 const q = (s: string, p: unknown[] = []) => w.pool.query(s, p);
 
 let w: W04Db;
@@ -41,10 +41,10 @@ describe.skipIf(!LAB)("W07 live: discovery sync of the lab demo stack", () => {
             token = ((await r.json()) as {data?: {token?: string}}).data?.token ?? "";
         }
         if (!token) throw new Error("lab admin login failed (lab Arcane up? default admin unchanged?)");
-        const old = await api("GET", "/api-keys?limit=200");
-        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w07-")) await api("DELETE", `/api-keys/${k.id}`);
+        const old = await api("GET", "/apikeys?limit=200");
+        for (const k of (old.json.data as unknown as {id: string; name: string}[]) ?? []) if (k.name?.startsWith("forklab-w07-")) await api("DELETE", `/apikeys/${k.id}`);
         const perms = [{permission: "environments:list"}, ...ENV_MINIMUM.map((permission) => ({permission, environmentId: "0"}))];
-        const m = await api("POST", "/api-keys", {name: "forklab-w07-sync", description: "W07 live test, lab only", permissions: perms});
+        const m = await api("POST", "/apikeys", {name: "forklab-w07-sync", description: "W07 live test, lab only", permissions: perms});
         if (m.status !== 200 || !m.json.data?.key) throw new Error(`key mint failed (${m.status})`);
         keyId = m.json.data.id as string;
         key = m.json.data.key;
@@ -56,7 +56,7 @@ describe.skipIf(!LAB)("W07 live: discovery sync of the lab demo stack", () => {
         (globalThis as {__w07kek?: string}).__w07kek = kekDir;
     }, 180_000);
     afterAll(async () => {
-        if (keyId) await api("DELETE", `/api-keys/${keyId}`).catch(() => undefined);
+        if (keyId) await api("DELETE", `/apikeys/${keyId}`).catch(() => undefined);
         await w?.drop();
     });
     const deps = () => ({db: w.db, kekDir: (globalThis as {__w07kek?: string}).__w07kek, allowlist: parseAllowlist("127.0.0.1")});
@@ -83,7 +83,7 @@ describe.skipIf(!LAB)("W07 live: discovery sync of the lab demo stack", () => {
         expect(inv.networks.find((n: {name: string}) => n.name === "forklab-demo_internal")).toMatchObject({classification: "stack_owned", external: false, members: ["db", "web"]});
         expect(inv.networks.find((n: {name: string}) => n.name === "lab_proxy")).toMatchObject({classification: "shared_external", external: true, members: ["web"]});
         expect(inv.external_dependencies).toContainEqual({kind: "network", name: "lab_proxy", note_key: "network-external-shared"});
-        expect(inv.source).toMatchObject({arcane_version: "2.17.3", environment_id: "0"});
+        expect(inv.source).toMatchObject({arcane_version: "3.1.1", environment_id: "0"});
         expect(inv.stack).toMatchObject({compose_read: "none", display_name: "forklab-demo"});
         expect(r.run.totals.found).toBeGreaterThanOrEqual(1);
     }, 120_000);

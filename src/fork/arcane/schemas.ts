@@ -1,7 +1,7 @@
 import {z} from "zod";
 
 /**
- * Allow-list response schemas for the pinned Arcane contract (v2.17.3, ADR-002). zod objects STRIP unknown keys, so
+ * Allow-list response schemas for the pinned Arcane contract (v3.1.1, ADR-002; environments = `/agents`). zod objects STRIP unknown keys, so
  * anything not named here — notably `config.env`, `environment` values, `apiUrl`, file bytes, IP/MAC addresses — never
  * leaves the parser (A5). Fields are lenient (optional/nullable) except identities, so an additive Arcane change does not
  * break discovery; `contract` tests prove every key named here exists in the pinned OpenAPI schema.
@@ -25,7 +25,7 @@ export const page = <T extends z.ZodType>(item: T) =>
     z.object({success: z.boolean().optional(), data: z.array(item).nullish().transform((v) => v ?? []), pagination: PaginationSchema.optional()});
 
 export const EnvironmentItem = z.object({
-    id: str, name: str, status: optStr.transform((v) => v ?? "unknown"), enabled: optBool(), isEdge: optBool(), lastSeen: optStr,
+    id: str, name: str, status: optStr.transform((v) => v ?? "unknown"), enabled: optBool(), lastSeen: optStr,
     // apiUrl intentionally NOT declared
 });
 
@@ -80,14 +80,14 @@ export const ComposeResponse = z.object({
     }),
 });
 
-/** `GET /auth/me/api-keys` — the OWNER's keys; the service keeps only the row that is its own. */
+/** `GET /auth/me/apikeys` — the OWNER's keys; the service keeps only the row that is its own. */
 export const ApiKeyRow = z.object({
     id: str, name: optStr, keyPrefix: str, kind: optStr,
     permissions: z.array(z.object({permission: str, environmentId: z.string().nullish().transform((v) => v ?? null)})).nullish().transform((v) => v ?? []),
 });
 export type ApiKeyRowT = z.infer<typeof ApiKeyRow>;
 
-/** `GET /version` (unauthenticated): accepts the bare object or a `data` wrapper. The lab reports `v2.17.3`: the leading `v` is dropped (observed W05). */
+/** `GET /version` (unauthenticated): accepts the bare object or a `data` wrapper. The lab reports `v3.1.1` (v2: `v2.17.3`): the leading `v` is dropped (observed W05, W29a). */
 export const VersionResponse = z
     .union([z.object({currentVersion: str}), z.object({data: z.object({currentVersion: str})})])
     .transform((v) => ("data" in v ? v.data.currentVersion : v.currentVersion).trim().replace(/^v/i, ""));

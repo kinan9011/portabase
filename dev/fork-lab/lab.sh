@@ -11,7 +11,7 @@ LAB="$(cd "$(dirname "$0")" && pwd)"
 cd "$LAB"
 ENVF="$LAB/.env.lab"
 PORTABASE=(docker compose --env-file "$ENVF" -f compose.portabase.yml)
-ARCANE=(docker compose --env-file "$ENVF" -f compose.arcane.yml)
+ARCANE=(docker compose --env-file "$ENVF" --profile arcane-agent -f compose.arcane.yml) # profile: down/reset must also remove the optional tunnelled agent (W29a)
 AGENT=(docker compose --env-file "$ENVF" -f portabase-agent/compose.yml)
 DEMO=(docker compose --profile sqlite --profile failing-webhook -f demo-stack/compose.yml -f demo-stack/compose.override.yml)
 
@@ -60,6 +60,7 @@ case "${1:-}" in
     bash demo-stack/seed.sh --verify >/dev/null
     wait_http http://forklab-dashboard.localhost:18887/api/health 180
     wait_http http://127.0.0.1:13552/api/health 120
+    bash arcane/lab-admin.sh >/dev/null   # Arcane v3: known lab admin password (no arcane/arcane-admin default any more)
     bash drills/minio-init.sh >/dev/null
     bash drills/bootstrap-dashboard.sh
     bash "$LAB/lab.sh" agent    # decided default variants (ADR-001): attach-demo-net host-bind

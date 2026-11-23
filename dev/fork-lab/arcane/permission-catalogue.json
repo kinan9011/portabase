@@ -43,7 +43,7 @@
   {
     "permissions": [
       "settings:read",
-      "settings:write"
+      "settings:update"
     ],
     "resource": "settings",
     "scope": "global"
@@ -56,7 +56,8 @@
       "environments:update",
       "environments:delete",
       "environments:pair",
-      "environments:sync"
+      "environments:sync",
+      "environments:restart"
     ],
     "resource": "environments",
     "scope": "global"
@@ -88,6 +89,7 @@
   },
   {
     "permissions": [
+      "variables:list",
       "variables:read",
       "variables:create",
       "variables:update",
@@ -125,8 +127,12 @@
   },
   {
     "permissions": [
+      "system-backups:list",
       "system-backups:read",
-      "system-backups:manage",
+      "system-backups:create",
+      "system-backups:update",
+      "system-backups:delete",
+      "system-backups:upload",
       "system-backups:restore",
       "system-backups:recovery-key"
     ],
@@ -135,7 +141,7 @@
   },
   {
     "permissions": [
-      "events:read",
+      "events:list",
       "events:delete"
     ],
     "resource": "events",
@@ -143,14 +149,8 @@
   },
   {
     "permissions": [
-      "customize:manage"
-    ],
-    "resource": "customize",
-    "scope": "global"
-  },
-  {
-    "permissions": [
-      "diagnostics:read"
+      "diagnostics:read",
+      "diagnostics:profile"
     ],
     "resource": "diagnostics",
     "scope": "global"
@@ -165,7 +165,7 @@
       "containers:stop",
       "containers:restart",
       "containers:redeploy",
-      "containers:edit",
+      "containers:update",
       "containers:kill",
       "containers:pause",
       "containers:delete",
@@ -183,6 +183,7 @@
       "projects:create",
       "projects:update",
       "projects:deploy",
+      "projects:jobs:run",
       "projects:down",
       "projects:restart",
       "projects:delete",
@@ -238,16 +239,10 @@
   {
     "permissions": [
       "swarm:read",
+      "swarm:update",
       "swarm:init",
       "swarm:join",
       "swarm:leave",
-      "swarm:spec",
-      "swarm:nodes",
-      "swarm:services",
-      "swarm:services:logs",
-      "swarm:stacks",
-      "swarm:configs",
-      "swarm:secrets",
       "swarm:unlock"
     ],
     "resource": "swarm",
@@ -255,15 +250,117 @@
   },
   {
     "permissions": [
+      "swarm-services:list",
+      "swarm-services:read",
+      "swarm-services:create",
+      "swarm-services:update",
+      "swarm-services:delete",
+      "swarm-services:logs"
+    ],
+    "resource": "swarm-services",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "swarm-stacks:list",
+      "swarm-stacks:read",
+      "swarm-stacks:create",
+      "swarm-stacks:update",
+      "swarm-stacks:delete"
+    ],
+    "resource": "swarm-stacks",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "swarm-nodes:list",
+      "swarm-nodes:read",
+      "swarm-nodes:update",
+      "swarm-nodes:delete",
+      "swarm-nodes:promote",
+      "swarm-nodes:demote"
+    ],
+    "resource": "swarm-nodes",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "swarm-configs:list",
+      "swarm-configs:read",
+      "swarm-configs:create",
+      "swarm-configs:update",
+      "swarm-configs:delete"
+    ],
+    "resource": "swarm-configs",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "swarm-secrets:list",
+      "swarm-secrets:read",
+      "swarm-secrets:create",
+      "swarm-secrets:update",
+      "swarm-secrets:delete"
+    ],
+    "resource": "swarm-secrets",
+    "scope": "env"
+  },
+  {
+    "permissions": [
       "podman:read",
-      "podman:pods",
-      "podman:quadlets",
-      "podman:quadlets:lifecycle",
-      "podman:kube",
-      "podman:secrets",
       "podman:autoupdate"
     ],
     "resource": "podman",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "podman-pods:list",
+      "podman-pods:read",
+      "podman-pods:create",
+      "podman-pods:delete",
+      "podman-pods:prune",
+      "podman-pods:start",
+      "podman-pods:stop",
+      "podman-pods:restart",
+      "podman-pods:pause",
+      "podman-pods:kill"
+    ],
+    "resource": "podman-pods",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "podman-quadlets:list",
+      "podman-quadlets:read",
+      "podman-quadlets:create",
+      "podman-quadlets:update",
+      "podman-quadlets:delete",
+      "podman-quadlets:start",
+      "podman-quadlets:stop",
+      "podman-quadlets:restart"
+    ],
+    "resource": "podman-quadlets",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "podman-secrets:list",
+      "podman-secrets:read",
+      "podman-secrets:create",
+      "podman-secrets:update",
+      "podman-secrets:delete"
+    ],
+    "resource": "podman-secrets",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "podman-kube:read",
+      "podman-kube:create",
+      "podman-kube:delete"
+    ],
+    "resource": "podman-kube",
     "scope": "env"
   },
   {
@@ -275,7 +372,8 @@
       "gitops:delete",
       "gitops:sync",
       "gitops:lifecycle",
-      "gitops:backup"
+      "gitops:backup",
+      "gitops:bidirectional"
     ],
     "resource": "gitops",
     "scope": "env"
@@ -292,24 +390,28 @@
   },
   {
     "permissions": [
-      "jobs:manage"
+      "jobs:list",
+      "jobs:read",
+      "jobs:update",
+      "jobs:run",
+      "jobs:restart",
+      "jobs:retry",
+      "jobs:cancel",
+      "jobs:ack"
     ],
     "resource": "jobs",
     "scope": "env"
   },
   {
     "permissions": [
-      "notifications:manage"
+      "notifications:list",
+      "notifications:read",
+      "notifications:update",
+      "notifications:delete",
+      "notifications:test"
     ],
     "resource": "notifications",
     "scope": "global"
-  },
-  {
-    "permissions": [
-      "dashboard:read"
-    ],
-    "resource": "dashboard",
-    "scope": "env"
   },
   {
     "permissions": [
@@ -322,35 +424,50 @@
   },
   {
     "permissions": [
+      "image-updates:list",
       "image-updates:read",
-      "image-updates:check"
+      "image-updates:check",
+      "image-updates:apply"
     ],
     "resource": "image-updates",
     "scope": "env"
   },
   {
     "permissions": [
+      "vulnerabilities:list",
       "vulnerabilities:read",
       "vulnerabilities:scan",
-      "vulnerabilities:manage"
+      "vulnerabilities:update"
     ],
     "resource": "vulnerabilities",
     "scope": "env"
   },
   {
     "permissions": [
-      "build-workspaces:manage"
+      "build-workspaces:list",
+      "build-workspaces:read",
+      "build-workspaces:create",
+      "build-workspaces:delete"
     ],
     "resource": "build-workspaces",
     "scope": "env"
   },
   {
     "permissions": [
+      "activities:list",
       "activities:read",
       "activities:cancel",
       "activities:delete"
     ],
     "resource": "activities",
+    "scope": "env"
+  },
+  {
+    "permissions": [
+      "environment-settings:read",
+      "environment-settings:update"
+    ],
+    "resource": "environment-settings",
     "scope": "env"
   }
 ]

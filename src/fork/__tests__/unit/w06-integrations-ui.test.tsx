@@ -28,7 +28,7 @@ const ENV2 = "44444444-4444-4444-8444-444444444444";
 
 const conn = (o: Partial<NonNullable<IntegrationsView["connection"]>> = {}) => ({
     id: ID, name: "Arcane", baseUrl: "https://arcane.example.internal", healthStatus: "healthy" as const, lastErrorClass: null, tlsInsecure: false, allowProjectsRead: false,
-    pinnedApiVersion: "2.17.3", keyStored: true as const, lastCheckedAt: "2026-11-07T10:00:00.000Z", updatedAt: "2026-11-07T10:00:00.000Z",
+    pinnedApiVersion: "3.1.1", keyStored: true as const, lastCheckedAt: "2026-11-07T10:00:00.000Z", updatedAt: "2026-11-07T10:00:00.000Z",
     syncing: false, lastSyncAttemptAt: null, syncFailureStreak: 0, circuitOpenUntil: null, ...o,
 });
 const env = (id: string, o: Record<string, unknown> = {}) => ({
@@ -47,7 +47,7 @@ function renderView(p: Partial<IntegrationsViewProps> = {}) {
 }
 const cacheDump = () => JSON.stringify([qc.getMutationCache().getAll().map((m) => ({k: m.options.mutationKey, v: m.state.variables, d: m.state.data, e: String(m.state.error)})), qc.getQueryCache().getAll().map((q) => q.state.data)]);
 const keyInput = () => document.querySelector<HTMLInputElement>('input[name="arcane-discovery-key"]')!;
-const ok = (extra: object = {}) => ({data: {ok: true, connection: conn(), verification: {ok: true, state: "healthy", errorClass: null, version: "2.17.3", keyId: "k1", environments: [{externalId: "0", name: "local", reachable: true, errorClass: null}], extraPermissions: [], missingPermissions: [], warnings: []}, warnings: [], ...extra}});
+const ok = (extra: object = {}) => ({data: {ok: true, connection: conn(), verification: {ok: true, state: "healthy", errorClass: null, version: "3.1.1", keyId: "k1", environments: [{externalId: "0", name: "local", reachable: true, errorClass: null}], extraPermissions: [], missingPermissions: [], warnings: []}, warnings: [], ...extra}});
 
 beforeAll(() => {
     // Radix Select / Dialog need these in jsdom
@@ -93,7 +93,7 @@ describe("all 9 connection states render with label, inline description, alert c
     it("connected card shows facts, never a key; stacks column shows the DB counts (0 found · 0 protected before any sync)", () => {
         const {container} = renderView();
         expect(container.textContent).toContain("Stored, encrypted. Never shown again.");
-        expect(container.textContent).toContain("2.17.3");
+        expect(container.textContent).toContain("3.1.1");
         expect(container.textContent).toContain("Nov 7, 2026, 10:00 AM UTC"); // fixed zone: server and browser render the same text (no hydration mismatch)
         expect(screen.getAllByTestId("stack-counts").map((n) => n.textContent)).toEqual(["0 found · 0 protected", "0 found · 0 protected"]);
         expect(container.querySelectorAll('input[type="password"]').length).toBe(0);
@@ -289,11 +289,11 @@ describe("test connection + environment table", () => {
         renderView();
         fireEvent.click(screen.getByRole("button", {name: "Test connection"}));
         await waitFor(() => expect(h.test).toHaveBeenCalledWith({connectionId: ID}));
-        await waitFor(() => expect(screen.getByTestId("verification").textContent).toContain("Arcane 2.17.3, 1 of 1 environment reachable"));
+        await waitFor(() => expect(screen.getByTestId("verification").textContent).toContain("Arcane 3.1.1, 1 of 1 environment reachable"));
         expect(screen.getByTestId("job-status").textContent).toContain("Test finished. Arcane verified.");
     });
     it("test that Arcane refuses is reported as a failure, never as success", async () => {
-        h.test.mockResolvedValue({data: {ok: true, connection: conn({healthStatus: "auth_failed", lastErrorClass: "invalid_key"}), verification: {ok: false, state: "auth_failed", errorClass: "invalid_key", version: "2.17.3", keyId: null, environments: [], extraPermissions: [], missingPermissions: [], warnings: []}, warnings: []}});
+        h.test.mockResolvedValue({data: {ok: true, connection: conn({healthStatus: "auth_failed", lastErrorClass: "invalid_key"}), verification: {ok: false, state: "auth_failed", errorClass: "invalid_key", version: "3.1.1", keyId: null, environments: [], extraPermissions: [], missingPermissions: [], warnings: []}, warnings: []}});
         renderView();
         fireEvent.click(screen.getByRole("button", {name: "Test connection"}));
         await waitFor(() => expect(screen.getByTestId("job-status").textContent).toMatch(/^Check finished: Invalid credentials\./));

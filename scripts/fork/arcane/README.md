@@ -1,14 +1,14 @@
 # Arcane discovery key — `create-discovery-key.sh`
 
 Creates the API key the Portabase fork uses to *discover* stacks in Arcane: **list permissions only, scoped to one
-environment** (ADR-002 A2). Verified working on Arcane v2.17.3 (the pinned version) against the pilot setup.
+environment** (ADR-002 A2). Verified on Arcane v3.1.1 (the lab, W29a); needs a Manager 3.x. The Manager address has no default: set `ARCANE_API` (e.g. `ARCANE_API=https://arcane.example.org/api`).
 
 ## Why a script
 - Arcane's UI (Settings → API Keys) cannot scope a grant to **one environment**; its API can:
-  `POST /api-keys` with `permissions: [{permission, environmentId?}]` (omit `environmentId` ⇒ global grant).
-- A key created from a user's own account (`POST /auth/me/api-keys`) has **no grants of its own** — it inherits the
+  `POST /apikeys` with `permissions: [{permission, environmentId?}]` (omit `environmentId` ⇒ global grant).
+- A key created from a user's own account (`POST /auth/me/apikeys`) has **no grants of its own** — it inherits the
   user's roles at call time. It works, but the dashboard's permission self-test reads the key's *own* grants
-  (`GET /auth/me/api-keys`), sees none, and reports **"Some environments are not fully covered by the key"**
+  (`GET /auth/me/apikeys`), sees none, and reports **"Some environments are not fully covered by the key"**
   (`partial`, no environments saved). Roles on the user are irrelevant to that check.
 - Any `*:read` permission returns secrets (env values, volume bytes), so the key must never hold one.
 
@@ -19,11 +19,11 @@ environment** (ADR-002 A2). Verified working on Arcane v2.17.3 (the pinned versi
 A unit test (`src/fork/__tests__/unit/arcane-key-script.test.ts`) fails if the script and `endpoints.ts` drift apart.
 
 ## Use
-1. In Arcane make a **temporary admin API key** (Settings → API Keys, full access). Grants cannot exceed the creator's own.
+1. In Arcane make a **temporary admin API key** (Settings → API Keys, full access). Grants cannot exceed the creator's own (v3 answers `cannot grant a permission you do not have`): the admin key must itself hold the permissions listed below.
 2. In your own terminal (needs `bash`, `curl`, `jq`):
    ```bash
-   bash scripts/fork/arcane/create-discovery-key.sh
-   # ARCANE_API=https://arcane.example/api   KEYNAME=...   INSECURE=1 (self-signed https only)
+   ARCANE_API=https://arcane.example/api bash scripts/fork/arcane/create-discovery-key.sh   # ARCANE_API is required (no default)
+   # optional: KEYNAME=...   INSECURE=1 (self-signed https only)
    ```
 3. Paste the admin key (hidden), pick the environment id from the list, confirm the printed grants.
 4. Copy the new key (shown **once**) → dashboard → Integrations → Arcane → save / **rotate key**.

@@ -34,8 +34,8 @@ describe("DiscoveryProvider interface", () => {
 
 describe("endpoints — GET-only, allow-listed", () => {
     it("builds only the declared paths; ids are validated against path injection", () => {
-        expect(endpointPath("containers", {id: "0"})).toBe("/api/environments/0/containers");
-        expect(endpointPath("projectCompose", {id: "e1", projectId: "p-1"})).toBe("/api/environments/e1/projects/p-1/compose");
+        expect(endpointPath("containers", {id: "0"})).toBe("/api/agents/0/containers");
+        expect(endpointPath("projectCompose", {id: "e1", projectId: "p-1"})).toBe("/api/agents/e1/projects/p-1/compose");
         for (const bad of ["../x", "a/b", "a?b", "", "x".repeat(65), "a b", "%2e%2e"]) expect(() => endpointPath("containers", {id: bad})).toThrow();
         expect(() => endpointPath("containers", {})).toThrow("missing identifier");
     });
@@ -52,16 +52,16 @@ describe("listing + parsing", () => {
         expect(envs.map((e) => e.id)).toContain("0");
         expect(JSON.stringify(envs)).not.toContain("lab-arcane.invalid");
         expect(JSON.stringify(envs)).not.toContain("apiUrl");
-        expect(calls[0].path).toBe("/api/environments?limit=100&start=0");
+        expect(calls[0].path).toBe("/api/agents?limit=100&start=0");
         expect(calls[0].headers).toEqual({"x-api-key": KEY});
         expect(calls[0].target.ip).toBe("93.184.216.34"); // pinned address handed to the transport
     });
     it.each([
-        ["listProjects", "projects", "/api/environments/0/projects"],
-        ["listContainers", "containers", "/api/environments/0/containers"],
-        ["listVolumes", "volumes", "/api/environments/0/volumes"],
-        ["listNetworks", "networks", "/api/environments/0/networks"],
-        ["listImages", "images", "/api/environments/0/images"],
+        ["listProjects", "projects", "/api/agents/0/projects"],
+        ["listContainers", "containers", "/api/agents/0/containers"],
+        ["listVolumes", "volumes", "/api/agents/0/volumes"],
+        ["listNetworks", "networks", "/api/agents/0/networks"],
+        ["listImages", "images", "/api/agents/0/images"],
     ] as const)("%s parses the pinned-version fixture", async (method, key, p) => {
         const {c, calls} = await client(() => json(200, FIX[key]));
         const rows = await c[method]("0");
@@ -105,7 +105,7 @@ describe("listing + parsing", () => {
         const {c: c2, calls: calls2} = await client(() => json(200, FIX.compose), {allowProjectsRead: true});
         const f = await c2.readProjectFiles("0", FIX.compose.data.id);
         expect(f.composeContent.length).toBeGreaterThan(10);
-        expect(calls2[0].path).toBe(`/api/environments/0/projects/${FIX.compose.data.id}/compose`);
+        expect(calls2[0].path).toBe(`/api/agents/0/projects/${FIX.compose.data.id}/compose`);
     });
 });
 
@@ -129,6 +129,22 @@ describe("pagination", () => {
         });
         expect(await c.listVolumes("0")).toHaveLength(200);
         expect(calls).toHaveLength(2);
+    });
+    it("W29a: totalItems -1 (Arcane v3 'total unknown') does not cut the listing after the first page", async () => {
+        const {c, calls} = await client((req) => {
+            const start = Number(/start=(\d+)/.exec(req.path)?.[1]);
+            return json(200, {success: true, data: Array.from({length: start < 200 ? 100 : 50}, (_, i) => item(start + i)), pagination: {totalItems: -1}});
+        });
+        expect(await c.listVolumes("0")).toHaveLength(250);
+        expect(calls.map((x) => /start=(\d+)/.exec(x.path)?.[1])).toEqual(["0", "100", "200"]);
+    });
+    it("W29a: totalItems -1 on an exact multiple ends on the next (empty) page, no endless loop", async () => {
+        const {c, calls} = await client((req) => {
+            const start = Number(/start=(\d+)/.exec(req.path)?.[1]);
+            return json(200, {data: start < 200 ? Array.from({length: 100}, (_, i) => item(start + i)) : [], pagination: {totalItems: -1}});
+        });
+        expect(await c.listVolumes("0")).toHaveLength(200);
+        expect(calls).toHaveLength(3);
     });
     it("is bounded (a server that never ends is cut off with bad_response)", async () => {
         const {c} = await client((req) => json(200, {data: Array.from({length: 100}, (_, i) => item(Number(/start=(\d+)/.exec(req.path)?.[1]) + i))}));
@@ -217,7 +233,7 @@ describe("testEnvironment (no POST /test)", () => {
     it("environment visible + scoped tier-1 list call succeeds → reachable", async () => {
         const {c, calls} = await client((req) => (req.path.includes("/containers") ? json(200, {data: [], pagination: {totalItems: 0}}) : json(200, FIX.envs)));
         expect(await c.testEnvironment("0")).toEqual({environmentId: "0", status: "online", reachable: true});
-        expect(calls.map((x) => x.path.split("?")[0])).toEqual(["/api/environments", "/api/environments/0/containers"]);
+        expect(calls.map((x) => x.path.split("?")[0])).toEqual(["/api/agents", "/api/agents/0/containers"]);
     });
     it("unknown environment → not_found; unreachable remote (502 from Arcane) → unreachable; 403 → permission", async () => {
         const a = await client(() => json(200, FIX.envs));
@@ -231,13 +247,13 @@ describe("testEnvironment (no POST /test)", () => {
 
 describe("connection checks", () => {
     it("getVersion is unauthenticated (no key header) and accepts bare or wrapped payloads", async () => {
-        const a = await client(() => json(200, {currentVersion: "2.17.3", updateAvailable: false}));
-        expect(await a.c.getVersion()).toBe("2.17.3");
+        const a = await client(() => json(200, {currentVersion: "3.1.1", updateAvailable: false}));
+        expect(await a.c.getVersion()).toBe("3.1.1");
         expect(a.calls[0].headers).toEqual({});
-        const b = await client(() => json(200, {data: {currentVersion: "2.17.3"}}));
-        expect(await b.c.getVersion()).toBe("2.17.3");
-        // the real lab answers `v2.17.3` (observed live, W05): the leading v must not break the pin check
-        expect(await (await client(() => json(200, {currentVersion: "v2.17.3", updateAvailable: false}))).c.getVersion()).toBe("2.17.3");
+        const b = await client(() => json(200, {data: {currentVersion: "3.1.1"}}));
+        expect(await b.c.getVersion()).toBe("3.1.1");
+        // the real lab answers `v3.1.1` (observed live, W05): the leading v must not break the pin check
+        expect(await (await client(() => json(200, {currentVersion: "v3.1.1", updateAvailable: false}))).c.getVersion()).toBe("3.1.1");
     });
     it("listOwnerKeys parses permission grants", async () => {
         const {c} = await client(() => json(200, {success: true, data: [{id: "k1", name: "n", keyPrefix: "arc_abc", kind: "scoped", permissions: [{permission: "environments:list"}, {permission: "containers:list", environmentId: "0"}]}]}));

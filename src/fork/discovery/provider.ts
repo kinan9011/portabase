@@ -21,7 +21,6 @@ export type DiscoveredEnvironment = {
     name: string;
     status: string;
     enabled: boolean;
-    isEdge: boolean;
     lastSeen: string | null;
     // `apiUrl` is deliberately absent: Arcane lists every environment's URL and the fork never keeps it (B2-I2).
 };

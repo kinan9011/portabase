@@ -66,7 +66,7 @@ describe("first sync, versions, hash stability (exit: lab stack visible with cor
         expect(s).toMatchObject({compose_project: "forklab-demo", runtime_state: "running", stale_since: null});
         const inv = (await q("select inventory i, provenance p, warnings wr from fork_stack_inventory")).rows[0];
         expect(inv.i.services.map((x: {name: string}) => x.name)).toEqual(["db", "web"]);
-        expect(inv.i.source).toMatchObject({arcane_version: "2.17.3", environment_id: "0"});
+        expect(inv.i.source).toMatchObject({arcane_version: "3.1.1", environment_id: "0"});
         expect(inv.p["/services"]).toBe("arcane_list");
         expect(inv.wr.length).toBeGreaterThan(0);
         expect((await envRow()).s).toMatchObject({trigger: "manual", stacks_found: 1, stacks_new: 1, partial: false, errors: []});
@@ -76,7 +76,7 @@ describe("first sync, versions, hash stability (exit: lab stack visible with cor
         // read-only: only GETs, and only the list/preflight endpoints
         expect(new Set(fake.requests.map((r) => r.method))).toEqual(new Set(["GET"]));
         expect(fake.requests.map((r) => r.path.split("?")[0].replace(/^\/api/, "")).filter((p, i, a) => a.indexOf(p) === i).sort()).toEqual(
-            ["/auth/me/api-keys", "/environments", "/environments/0/containers", "/environments/0/images", "/environments/0/networks", "/environments/0/projects", "/environments/0/volumes", "/version"]);
+            ["/agents", "/agents/0/containers", "/agents/0/images", "/agents/0/networks", "/agents/0/projects", "/agents/0/volumes", "/auth/me/apikeys", "/version"]);
     });
     it("second sync = no new version; a changed container = version 2 (v1 kept)", async () => {
         ran(await syncConnection(deps(), conn, "manual"));
@@ -151,6 +151,34 @@ describe("stale, absent, partial, reconcile", () => {
         fake.state.environments.push({id: "0", name: "local", status: "online", apiUrl: "http://x.invalid"});
         expect(ran(await syncConnection(deps(), conn, "manual")).status).toBe("ok");
         expect((await stacks())[0].stale_since).toBeNull();
+    });
+    it("W29a re-enroll: a v3 agent that re-enrolled (old env id gone, new id) leaves the old row + its stacks stale (nothing deleted, binding kept) next to a new disabled row", async () => {
+        ran(await syncConnection(deps(), conn, "manual"));
+        await q("update fork_arcane_environment set host_role='test' where external_id='0'"); // stands in for the owner's per-environment settings (agent mapping, role)
+        const oldRow = await envRow("0");
+        fake.state.environments = [{id: "n1", name: "local", status: "online", apiUrl: "http://x.invalid"}]; // same host, new Arcane environment id
+        fake.state.grants = [{permission: "environments:list", environmentId: null}, ...MIN_PERMS("n1")];
+        fake.state.lists["n1"] = lists();
+        const run = ran(await syncConnection(deps(), conn, "manual"));
+        expect(run).toMatchObject({status: "partial", reconcile: {gone: 1, added: 1}});
+        expect(await envRow("0")).toMatchObject({enabled: true, last_sync_status: "error", last_sync_error_class: "not_found"}); // still enabled, marked gone
+        expect((await q("select host_role from fork_arcane_environment where external_id='0'")).rows[0].host_role).toBe("test"); // owner settings kept
+        expect(await envRow("n1")).toMatchObject({enabled: false});
+        const s1 = await stacks();
+        expect(s1).toHaveLength(1);
+        expect(s1[0]).toMatchObject({environment_id: oldRow.id}); // still bound to the old row, not deleted, not moved
+        expect(s1[0].stale_since).not.toBeNull();
+        expect((await versions()).length).toBe(1); // cached inventory kept
+        // the owner enables the new row: the same compose project now exists twice (old stale, new fresh) until the old row is rebound/disabled
+        await q("update fork_arcane_environment set enabled=true where external_id='n1'");
+        ran(await syncConnection(deps(), conn, "manual"));
+        const s2 = await stacks();
+        expect(s2).toHaveLength(2);
+        expect(s2.filter((x) => x.stale_since === null).map((x) => x.environment_id)).toEqual([(await envRow("n1")).id]);
+        expect(s2.filter((x) => x.stale_since !== null).map((x) => x.environment_id)).toEqual([oldRow.id]);
+        // disabling the orphan row stops syncing it, but it still counts as `gone` (reconcile lists every row), so the run stays `partial`
+        await q("update fork_arcane_environment set enabled=false where external_id='0'");
+        expect(ran(await syncConnection(deps(), conn, "manual"))).toMatchObject({status: "partial", reconcile: {gone: 1, added: 0}});
     });
     it("a gone environment next to a failing one: the connection error is the failing one's class, not `not_found`", async () => {
         fake.state.environments.push({id: "e4", name: "remote", status: "online", apiUrl: "http://x.invalid"});

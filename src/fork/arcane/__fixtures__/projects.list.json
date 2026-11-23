@@ -1,20 +1,18 @@
 {
   "data": [
     {
-      "createdAt": "2026-11-06T21:46:42Z",
+      "createdAt": "2026-11-23T19:42:11Z",
       "dirName": "forklab-demo",
-      "hasBuildDirective": false,
-      "id": "b6f49477-35ca-4ac0-bc4a-a9b639d8eb9f",
+      "id": "834bedac-d610-46ce-a3ff-1a8df5afc365",
       "isArchived": false,
-      "isDiscovered": false,
       "name": "forklab-demo",
       "path": "/app/data/projects/forklab-demo",
-      "redeployDisabled": false,
+      "projectsRoot": "/app/data/projects",
       "relativePath": "forklab-demo",
       "runningCount": 2,
       "runtimeServices": [
         {
-          "containerId": "0b134be507c9",
+          "containerId": "2159906757ac",
           "containerName": "forklab-demo-web-1",
           "image": "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
           "name": "web",
@@ -26,7 +24,7 @@
           "status": "running"
         },
         {
-          "containerId": "c98ce7111c6f",
+          "containerId": "7fb0907cd7ac",
           "containerName": "forklab-demo-db-1",
           "health": "healthy",
           "image": "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
@@ -52,12 +50,13 @@
         ],
         "imagesNotPulled": 0,
         "imagesWithUpdates": 0,
-        "lastCheckedAt": "2026-11-06T22:00:09.945960893Z",
+        "lastCheckedAt": "2026-11-23T19:42:25.083114028Z",
         "serviceUpdates": {
           "db": {
             "imageRef": "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
             "updateInfo": {
-              "checkTime": "2026-11-06T22:00:09.945960893Z",
+              "blocked": false,
+              "checkTime": "2026-11-23T19:42:25.083114028Z",
               "currentDigest": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
               "currentVersion": "17-alpine",
               "error": "",
@@ -72,7 +71,8 @@
           "web": {
             "imageRef": "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
             "updateInfo": {
-              "checkTime": "2026-11-06T22:00:09.945960893Z",
+              "blocked": false,
+              "checkTime": "2026-11-23T19:42:25.083114028Z",
               "currentDigest": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
               "currentVersion": "17-alpine",
               "error": "",
@@ -88,7 +88,8 @@
         "status": "up_to_date",
         "updateInfoByRef": {
           "postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b": {
-            "checkTime": "2026-11-06T22:00:09.945960893Z",
+            "blocked": false,
+            "checkTime": "2026-11-23T19:42:25.083114028Z",
             "currentDigest": "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
             "currentVersion": "17-alpine",
             "error": "",
@@ -101,12 +102,13 @@
           }
         }
       },
-      "updatedAt": "2026-11-06T21:46:42Z"
+      "updatedAt": "2026-11-23T19:42:11Z"
     }
   ],
   "pagination": {
     "currentPage": 1,
     "grandTotalItems": 0,
+    "hasNextPage": false,
     "itemsPerPage": 100,
     "totalItems": 1,
     "totalPages": 1

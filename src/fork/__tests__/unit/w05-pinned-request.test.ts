@@ -50,11 +50,11 @@ afterAll(async () => { await close(plain); await close(tls); });
 describe("pinnedGet — pinning, no redirects, limits", () => {
     it("GET only, sends caller headers, joins the base path, speaks to the pinned IP", async () => {
         const t = await target(`http://127.0.0.1:${plainPort}/base`);
-        const r = await pinnedGet({target: t, path: "/api/environments?limit=100", headers: {"x-api-key": "k"}});
+        const r = await pinnedGet({target: t, path: "/api/agents?limit=100", headers: {"x-api-key": "k"}});
         expect(r.status).toBe(200);
         expect(JSON.parse(r.body)).toEqual({ok: true});
         const last = seen.at(-1);
-        expect(last).toMatchObject({path: "/base/api/environments?limit=100", method: "GET"});
+        expect(last).toMatchObject({path: "/base/api/agents?limit=100", method: "GET"});
         expect(last?.headers?.["x-api-key"]).toBe("k");
     });
 
