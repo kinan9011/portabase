@@ -9,3 +9,4 @@ P04|proxy.ts|checkRouteExists|3
 P05|src/features/layout/components/app-sidebar.tsx|SidebarMenuCustomMain|2
 P14|package.json|test:fork|-
 P15|docker/dockerfile/Dockerfile|COPY --chown=1001:1001 src/db ./src/db|1
+P16|src/features/channel/components/storages/s3/s3.schema.ts|endPointUrl|1
