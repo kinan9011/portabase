@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {notFound} from "next/navigation";
 import {currentUser} from "@/lib/auth/current-user";
 import {Page, PageContent, PageDescription, PageHeader, PageTitle} from "@/features/layout/components/page";
@@ -9,14 +10,16 @@ import {currentForkMode} from "@/fork/mode";
 import {forkBannerText} from "@/fork/self-check";
 import {NonAdminExplanation} from "@/fork/ui/integrations/empty-states";
 import {IntegrationsViewClient} from "@/fork/ui/integrations/integrations-view.client";
+import {KIT} from "@/fork/ui/labels";
 
 // Instance-level Integrations page under (admin) (D35). Server component: authorises, loads the key-free read model, hands it to the client view.
 export const dynamic = "force-dynamic";
 
-const Head = () => (
+const Head = ({kitLink = false}: {kitLink?: boolean}) => (
     <>
         <PageHeader><PageTitle>Integrations</PageTitle></PageHeader>
         <PageDescription>Connect external systems that Portabase reads inventory from. Integrations never replace Portabase storage, agents or recovery points.</PageDescription>
+        {kitLink && <Link href="/dashboard/integrations/recovery-kit" data-testid="kit-link" className="w-fit text-sm font-medium underline underline-offset-4">{KIT.page.entryLink}</Link>}
     </>
 );
 
@@ -30,12 +33,13 @@ export default async function IntegrationsPage() {
         // role-aware empty state (D35/CH-20): plain explanation, no data is loaded
         return <Page><Head/><PageContent><NonAdminExplanation/></PageContent></Page>;
     }
+    const kitLink = forkCan({systemRole: user.role}, "recovery.kit.manage"); // the kit page has no other entry until a stack has an active policy
     const db = await appDb();
     const organizationId = await soleOrganization(db);
     const lockedReason = forkBannerText(mode) ?? (organizationId ? null : "Fork configuration locked: Stack Recovery needs exactly one organization");
     if (!organizationId) {
-        return <Page><Head/><PageContent><section className="rounded-xl border p-6 text-sm"><p role="status">{lockedReason}</p></section></PageContent></Page>;
+        return <Page><Head kitLink={kitLink}/><PageContent><section className="rounded-xl border p-6 text-sm"><p role="status">{lockedReason}</p></section></PageContent></Page>;
     }
     const view = await loadIntegrationsView(db, organizationId);
-    return <Page><Head/><PageContent><IntegrationsViewClient view={view} lockedReason={lockedReason}/></PageContent></Page>;
+    return <Page><Head kitLink={kitLink}/><PageContent><IntegrationsViewClient view={view} lockedReason={lockedReason}/></PageContent></Page>;
 }
