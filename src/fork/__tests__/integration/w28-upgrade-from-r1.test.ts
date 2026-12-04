@@ -19,7 +19,7 @@ import {seedAgent, seedBackup, seedChannel, seedEnvironment, seedOrg, seedProjec
 /**
  * W28 — upgrade from the R1 build (git tag fork/w14b-done = 09729ac7, the build the pilot runs) to the current tree.
  * R1 = upstream journal up to 0093_daffy_satana + fork migrations 0000..0008_manifest_kit; the merged tree adds the upstream
- * 0094 (data-only) and fork migrations 0009..0016 (ALTERs on fork_stack, fork_recovery_point, fork_stack_policy, fork_stack_run).
+ * 0094..0101 (0094 is a data-only UPDATE on apikey; 0095..0101 are schema/data changes from 1.37) and fork migrations 0009..0016 (ALTERs on fork_stack, fork_recovery_point, fork_stack_policy, fork_stack_run).
  * Drives the REAL lane code against the REAL migration directories (the R1 dirs are journal-truncated copies of today's dirs;
  * fork migrations 0000..0008 are byte-identical on the tag, see the W28 plan). No literal past dates are compared with the clock.
  */
@@ -141,17 +141,20 @@ describe("W28: upgrade from the R1 build (fork/w14b-done) to the merged tree", (
         const before = await snapshotAll(t.pool);
         expect(Object.keys(before)).not.toContain("fork_restore_run");
 
-        // 4. real dirs, upstream 0094 not yet applied => the fork lane must not run, must not dump
+        // 4. real dirs, upstream 0094..0101 not yet applied => the fork lane must not run, must not dump
+        const journal = JSON.parse(await readFile(path.join(REAL_UP, "meta/_journal.json"), "utf8")) as Journal;
+        const missingUp = journal.entries.length - 1 - journal.entries.findIndex((e) => e.tag === R1_UPSTREAM_HEAD);
+        expect(missingUp).toBeGreaterThan(0);
         const dump = vi.fn(async () => "/x/w28.dump");
         const gated = await runForkMigrations({databaseUrl: t.url, env: prod, dump});
         expect(gated.state).toBe("skipped-upstream-incomplete");
-        expect(gated.detail).toMatch(/^1\/\d+ upstream migrations not applied$/);
+        expect(gated.detail).toBe(`${missingUp}/${journal.entries.length} upstream migrations not applied`);
         expect(dump).not.toHaveBeenCalled();
         expect(await forkRows()).toBe(R1_FORK_COUNT);
 
         // 5. upgrade: upstream first, then the lane; the dump happens BEFORE any new ledger row
         await applyUpstreamMigrations(t.pool);
-        expect(await upRows()).toBeGreaterThanOrEqual(95);
+        expect(await upRows()).toBe(journal.entries.length);
         const order: number[] = [];
         const dump2 = vi.fn(async () => { order.push(await forkRows()); return "/x/w28.dump"; });
         const up = await runForkMigrations({databaseUrl: t.url, env: prod, dump: dump2});
@@ -168,7 +171,7 @@ describe("W28: upgrade from the R1 build (fork/w14b-done) to the merged tree", (
         }
         const afterAll = await snapshotAll(t.pool);
         for (const [table, s] of Object.entries(before)) {
-            if (table === "apikey") continue; // upstream 0094 is a data-only UPDATE on apikey
+            if (table === "apikey") continue; // upstream 0094 is a data-only UPDATE on apikey (0095..0101 add tables/columns, never drop rows)
             expect(afterAll[table].rows.length, `row count ${table}`).toBe(s.rows.length);
         }
 
