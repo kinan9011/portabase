@@ -27,16 +27,16 @@ const root = process.cwd();
 const sha = (p: string) => createHash("sha256").update(readFileSync(path.join(root, p))).digest("hex");
 
 describe("pinned upstream sources we copied (re-review on change)", () => {
-    // sha256 of the upstream file as of the fork base v1.35.2 (W10). The copy that depends on each is named on the right.
+    // sha256 of the upstream file as of the fork base v1.35.2 (W10); re-pinned 1.37.1 (W-SYNC 20261204, reviewed, no port). The copy that depends on each is named on the right.
     const PINS: [string, string, string][] = [
-        ["src/features/database/actions/database-config.action.ts", "da0629b193dd9e5a8b034e4013c1be620e8418c5fd928118d80ae835b74fbd55", "upstream/sources.ts createMemberSource/updateMemberSource"],
+        ["src/features/database/actions/database-config.action.ts", "ac340e60ab2b581ae72ffb2cd8382e2f95f7c1bc0ab9509ea59640f4e42e7671", "upstream/sources.ts createMemberSource/updateMemberSource"],
         ["src/features/database/utils/credential-crypto.ts", "84b802c0d46bf42e7a2e3243c5e4740fc3acbb6a3f1575246eb1b571da63a508", "upstream/credentials.ts"],
         ["src/features/database/utils/credential-fields.ts", "fc5f42f09ac281cf886495dee9b6258633a7d7316d3a13b00d9cfc9c27ff5067", "upstream/credentials.ts SECRET_FIELDS"],
-        ["src/features/database/utils/policy-resolution.ts", "359b471db989cf2b9b53d95aa759502a0946e439220402cf7b5d6180da26a633", "upstream/projects.ts readEffectivePolicy (D30 effective policy)"],
+        ["src/features/database/utils/policy-resolution.ts", "87cb18d032571e59cf402eb4557179c1831f8d794610eaa2594ba00ad5efc44f", "upstream/projects.ts readEffectivePolicy (D30 effective policy)"],
         ["src/features/database/services/database-delete.service.ts", "d370f829e69881454cb3db2655d2e5f4c086d4e0dac5030187c4c241c69d8065", "upstream/sources.ts removeMemberSource"],
         ["src/features/database/utils/database-acl.ts", "4d34bd7768770654cb57900b1b8fa89bd0834553b7a6735f4cdea95aa697ad4d", "upstream/agents.ts agentAclAllows"],
-        ["src/features/projects/actions/projects.action.ts", "d01b38adc3c0d327d438a67a32246f293c9f66e7f5eb1f7a789da36f15a219f6", "upstream/projects.ts createStackProject"],
-        ["src/features/database/schemas/database-config.schema.ts", "360f05335149852c7effb2168a8d4dd5c10794b36bf79b75e56f00c3743d8517", "materialize/types.ts DUMP_REQUIRED + config shapes"],
+        ["src/features/projects/actions/projects.action.ts", "15608e08d0b8b32afdd7d4571b6b9e12ca2a91bf562adfd4405899f382af8b22", "upstream/projects.ts createStackProject"],
+        ["src/features/database/schemas/database-config.schema.ts", "4fe1b91cda65fb26ef04a34e19ba6f12851108e9f34243b7c74c544d41816154", "materialize/types.ts DUMP_REQUIRED + config shapes"],
     ];
     it.each(PINS)("%s unchanged since the copy was made (%s)", (file, hash, copy) => {
         expect(sha(file), `upstream ${file} changed: re-diff ${copy}, adapt it, then update this pin`).toBe(hash);
