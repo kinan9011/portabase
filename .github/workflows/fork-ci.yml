@@ -193,7 +193,7 @@ jobs:
           node-version: 24
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm audit --prod || echo "::warning::pnpm audit --prod reports advisories (informational, kanzo #230; the blocking gate is audit-gate.mjs)"
+      - run: pnpm audit --prod || echo "::warning::pnpm audit --prod reports advisories (informational, kanzo 230; the blocking gate is audit-gate.mjs)"
 
   # W27a F-02: the inherited `secrets-gitleaks` job of security.yml is skipped on every fork PR (`head.repo.fork == false`) and only runs after merge. This job scans the PR's own commit range.
   gitleaks-pr:
