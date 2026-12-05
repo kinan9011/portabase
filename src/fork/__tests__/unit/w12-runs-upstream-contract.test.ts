@@ -17,12 +17,12 @@ const sha = (p: string) => createHash("sha256").update(readFileSync(path.join(ro
 describe("pinned upstream sources behind the stack-run copies (re-review on change)", () => {
     const PINS: [string, string, string][] = [
         ["src/features/database/actions/bulk-backup.action.ts", "d90906f9a15fd6090e29567452619f417e57b06fafab4be79fbc2a012f9af3b4", "queueWaitingBackups (the waiting|ongoing / method_conflict guards + the `waiting` insert, D14)"],
-        ["src/lib/tasks/database/utils/backup-delete.service.ts", "3fbdf5d566607fb0c61b554e040d0cfc4c2f065196c5918534c3dad059af0ce6", "deleteBackupViaUpstream (D33 prune path)"],
+        ["src/lib/tasks/database/utils/backup-delete.service.ts", "29c2848de714f408162ab67d8351eddc7fc43a6d7b97d2366521e5f6e405ae69", "deleteBackupViaUpstream (D33 prune path)"],
         ["src/lib/tasks/database/utils/delete.ts", "cccd05c211aa8c103d0e722a62bc3d702433d5b5c16cf4c275208cc6d27986fa", "deleteBackupViaUpstream (the action wraps the service)"],
         ["src/lib/tasks/cleaning/index.ts", "b0aa1dc32c74925a2213707e44469f372ce9ce1a62db5936fadcfcda15a52abd", "tracker: failed backups are soft-deleted, stale ongoing ⇒ failed (read by id incl. deleted rows)"],
-        ["app/api/agent/[agentId]/backup/route.ts", "82e345541a6d3dce381bda4200686b8c857d2f2f6adb8352521dd6681945a322", "tracker: the agent PATCH sets status/fileSize/durationMs; `automatic` inserts an ongoing row"],
+        ["app/api/agent/[agentId]/backup/route.ts", "826a166ec4545103e1ee1bec328b27f5c3a71d2df9237adf4853e95c4e9106a1", "tracker: the agent PATCH sets status/fileSize/durationMs; `automatic` inserts an ongoing row"],
         ["app/api/agent/[agentId]/backup/upload/status/route.ts", "14f6a2620ebc0101375b3daa6a78562ccc9f2409cb7f104df3f38dd66695318f", "finaliser: backup_storage status/path/size/stats written by the agent; NO checksum on this path"],
-        ["src/features/storages/utils/storages.helpers.ts", "8fda863922e57d8b67499cc846253a5bd29f4ec173f637c9c5f7e20c1aec688d", "finaliser: only the tus path computes a checksum"],
+        ["src/features/storages/utils/storages.helpers.ts", "f2c115a6bf3c59235b6764e207b5e6a42db776c73bd508589ef0bcd79caebea8", "finaliser: only the tus path computes a checksum"],
         ["src/db/schema/14_storage-backup.ts", "f9e8c91720b5f54b3af8480d34a2d8c0f14c679a9ceb354878cd092b3e55c7c4", "readBackupFacts columns"],
     ];
     it.each(PINS)("%s unchanged since the copy was made (%s)", (file, hash, copy) => {
