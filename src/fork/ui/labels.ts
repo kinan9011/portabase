@@ -144,6 +144,9 @@ export type ProtectionStateKey = keyof typeof PROTECTION_LABELS;
 
 export const STALE_BADGE = {label: "Stale", tone: "warning", description: "The last sync failed, so this is older data."} as const satisfies {label: string; tone: Tone; description: string};
 
+/** Tab title of the instance-level Integrations page (WCAG 2.4.2, #169). */
+export const INTEGRATIONS_PAGE = {title: "Integrations"} as const;
+
 export const STACKS_PAGE = {
     title: "Docker Stacks",
     description: "Compose applications discovered through Arcane. Runtime comes from Arcane; protection comes from Portabase.",

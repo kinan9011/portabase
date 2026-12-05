@@ -290,7 +290,7 @@ export const CANCEL_REFUSAL_TEXT: Record<CancelRefusal, string> = {
 };
 export const CLEANUP_REFUSAL_TEXT: Record<CleanupRefusal, string> = {
     not_allowed: "A finished, successful restore is not removed here: it is your restored app.", already_queued: "Removal is already in progress.", invalid_input: PLAN_REFUSAL_TEXT.invalid_input, not_found: PLAN_REFUSAL_TEXT.not_found,
-    forbidden: R_ROLE, locked: PLAN_REFUSAL_TEXT.locked, rate_limited: PLAN_REFUSAL_TEXT.rate_limited, not_enrolled: notReady, agent_disabled: notReady, capability_missing: notReady,
+    forbidden: R_ROLE, locked: PLAN_REFUSAL_TEXT.locked, rate_limited: PLAN_REFUSAL_TEXT.rate_limited, not_enrolled: notReady, agent_disabled: notReady, capability_missing: notReady, capabilities_stale: notReady,
     insecure_transport: "The machine could not be reached safely. A system administrator should check the Agent channel page.", invalid_url: "The machine could not be reached safely. A system administrator should check the Agent channel page.",
     signing_unavailable: "Portabase could not sign the instruction right now. Try again in a moment.", stale: planChanged, expired: "The plan expired. Make a new plan.", hash_mismatch: integrity, plan_tampered: integrity,
     plan_blocked: PLAN_REFUSAL_TEXT.plan_blocked, approval_missing: "The production confirmation is missing. Confirm again.", mode_unsupported: generic,
@@ -320,6 +320,7 @@ export const FAILURE_GROUPS = [
     g(["manifest_mismatch", "manifest_invalid", "manifest_unknown_kid", "manifest_signature", "stage_mismatch"], {tone: "danger", text: () => "The backup did not pass the authenticity check, so nothing was restored from it. Choose another backup. If this happens again, the backup storage may have been tampered with."}),
     g(["checksum_mismatch", "archive_invalid", "dump_format_mismatch"], {tone: "danger", text: () => "Part of the backup is damaged: its contents do not match what was recorded. Choose another backup."}),
     g(["manifest_unavailable", "artifact_unavailable"], {tone: "danger", text: (m) => `The backup storage could not be reached from ${m}. Check the storage and try again with a new plan.`}),
+    g(["capabilities_stale"], {tone: "danger", text: (m) => `The Portabase agent on ${m} has not checked in for over 15 minutes. It may be off, or it was replaced by an agent without Stack Recovery. Check the agent, then try again with a new plan.`}),
     g(["agent_offline", "deadline_exceeded", "lease_lost", "expired"], {tone: "danger", text: (m) => `${m} did not respond in time. Check that it is on and its Portabase agent runs, then try again with a new plan.`}),
     g(["root_missing", "path_not_allowed", "symlink_escape"], {tone: "danger", text: (m) => `${m} does not allow restoring into this folder. Use a folder that was allowed when its Portabase agent was installed, and make a new plan.`}),
     g(["root_not_shared"], {tone: "danger", text: (m) => `The restore folder is not visible to Docker on ${m}. Ask whoever set up the agent to share it.`}),

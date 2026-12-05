@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from "vitest";
 import {authenticateAgent} from "@/fork/agent-channel/auth";
 import {leaseTask} from "@/fork/agent-channel/tasks";
 import {enqueueMirrorTask, type EnqueueArgs, type MirrorTaskDeps} from "@/fork/mirror/enqueue";
-import {createMirror, CREATE_RATE} from "@/fork/mirror/service";
+import {createMirror, CREATE_RATE, previewMirrorPlan, PREVIEW_RATE} from "@/fork/mirror/service";
 import {journalRows, revisionOf} from "@/fork/mirror/steps";
 import {loadPlanRow} from "@/fork/restore/service";
 import {submitRender} from "@/fork/restore-tasks/render";
@@ -114,5 +114,17 @@ describe("enqueueMirrorTask", () => {
         let last: {ok: boolean; code?: string} = {ok: true};
         for (let i = 0; i <= CREATE_RATE.limit; i++) last = await createMirror(w.deps(orgAdmin, stack), w.createReq(stack, await w.runner({targets: false}), {name: `rl${i}`}));
         expect(last).toMatchObject({ok: false, code: "rate_limited"});
+    });
+
+    it("#207: previewMirrorPlan is rate limited (20 per minute per user, own bucket): the denial is audited and create still works", async () => {
+        const stack = await w.world(false);
+        const ru = await w.runner();
+        const req = {stackId: stack.stack, rpId: stack.rp, runnerAgentId: ru.agentId};
+        for (let i = 0; i < PREVIEW_RATE.limit; i++) expect(await previewMirrorPlan(w.deps(orgAdmin, stack), req)).toMatchObject({ok: true});
+        const limited = await previewMirrorPlan(w.deps(orgAdmin, stack), req);
+        expect(limited).toMatchObject({ok: false, code: "rate_limited"});
+        expect((limited as {retryAfterSeconds?: number}).retryAfterSeconds).toBeGreaterThan(0);
+        expect(await w.q("select 1 from fork_audit_event where action='fork.mirror.preview' and result='denied' and redacted_details->>'reason'='rate_limited'")).toHaveLength(1);
+        expect(await createMirror(w.deps(orgAdmin, stack), w.createReq(stack, ru, {name: "after-preview"}))).toMatchObject({ok: true});
     });
 });

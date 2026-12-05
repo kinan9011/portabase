@@ -237,6 +237,48 @@ describe("steps 3-5: configure", () => {
         await waitFor(() => expect(h.create).toHaveBeenCalled());
         expect(h.create.mock.calls[0]![0].policy).toMatchObject({access: {service: "db", target: 5432}, http_path: null});
     });
+    it("#207 resource limits: three fields on step 3 start on the defaults and send NO limits; an invalid value blocks Next with a reason; an edited value reaches the action and the review", async () => {
+        h.create.mockResolvedValue({data: {ok: true, mirrorId: "m1"}});
+        const {container} = mount(configure({source: {...source, privacy: {containsPersonalData: false, optIn: false}}}));
+        const mem = screen.getByLabelText(MIRRORS.access.limits.mem) as HTMLInputElement;
+        const pids = screen.getByLabelText(MIRRORS.access.limits.pids) as HTMLInputElement;
+        const cpus = screen.getByLabelText(MIRRORS.access.limits.cpus) as HTMLInputElement;
+        expect([mem.value, pids.value, cpus.value]).toEqual(["1024", "512", "1"]);
+        expect(await axeViolations(container)).toEqual([]);
+        const nx = screen.getByRole("button", {name: MIRRORS.steps.next.data});
+        for (const [el, bad] of [[mem, "8193"], [pids, "15"], [cpus, "4.5"]] as const) {
+            const good = el.value;
+            fireEvent.change(el, {target: {value: bad}});
+            expect(el.getAttribute("aria-invalid")).toBe("true");
+            expect(nx.getAttribute("aria-disabled")).toBe("true");
+            expect(document.getElementById(nx.getAttribute("aria-describedby")!)?.textContent).toBe(MIRRORS.access.limits.invalid);
+            expect(screen.getByTestId("limits-invalid")).toBeTruthy();
+            fireEvent.change(el, {target: {value: good}});
+            expect(nx.getAttribute("aria-disabled")).toBeNull();
+        }
+        fireEvent.change(mem, {target: {value: "2048"}});
+        fireEvent.change(cpus, {target: {value: "2.5"}});
+        next(MIRRORS.steps.next.data); next(MIRRORS.steps.next.review);
+        await screen.findByTestId("preview-ready");
+        expect(screen.getByTestId("review-limits").textContent).toBe(MIRRORS.review.limitsValue(2048, 512, "2.5"));
+        fireEvent.click(screen.getByTestId("create-mirror"));
+        await waitFor(() => expect(h.create).toHaveBeenCalled());
+        const sent = h.create.mock.calls[0]![0];
+        expect(sent.policy.limits).toEqual({mem_bytes: 2048 * 1048576, pids: 512, nano_cpus: 2_500_000_000});
+        expect(CreateMirrorRequest.safeParse(sent).success).toBe(true);
+    });
+    it("#207 'Use the defaults' resets the fields and the request carries no limits", async () => {
+        h.create.mockResolvedValue({data: {ok: true, mirrorId: "m1"}});
+        mount(configure({source: {...source, privacy: {containsPersonalData: false, optIn: false}}}));
+        fireEvent.change(screen.getByLabelText(MIRRORS.access.limits.pids), {target: {value: "9999"}});
+        fireEvent.click(screen.getByRole("button", {name: MIRRORS.access.limits.reset}));
+        expect((screen.getByLabelText(MIRRORS.access.limits.pids) as HTMLInputElement).value).toBe("512");
+        next(MIRRORS.steps.next.data); next(MIRRORS.steps.next.review);
+        await screen.findByTestId("preview-ready");
+        fireEvent.click(screen.getByTestId("create-mirror"));
+        await waitFor(() => expect(h.create).toHaveBeenCalled());
+        expect(h.create.mock.calls[0]![0].policy).not.toHaveProperty("limits");
+    });
     it("no service with a port ⇒ honest note and Next stays blocked", () => {
         mount(configure({source: {...source, services: []}}));
         expect(screen.getByTestId("no-service").textContent).toBe(MIRRORS.access.noService);

@@ -7,7 +7,7 @@ import {loadTaskKey} from "@/fork/agent-channel/admin";
 import {chEnv, chNow, type ChannelDeps} from "@/fork/agent-channel/deps";
 import {insertSignedTask, validatePayload} from "@/fork/agent-channel/tasks";
 import {checkChannelTransport} from "@/fork/agent-channel/transport-policy";
-import {MAX_PAYLOAD_BYTES, TASK_REQUIRES, type TaskType} from "@/fork/agent-channel/vocab";
+import {MAX_PAYLOAD_BYTES, TASK_REQUIRES, capabilitiesStale, type TaskType} from "@/fork/agent-channel/vocab";
 import {forkAgentEnrollment} from "@/fork/db/schema/agent-channel";
 import {forkRecoveryPointArtifact} from "@/fork/db/schema/recovery";
 import {forkRestoreOverride} from "@/fork/db/schema/restore-override";
@@ -51,7 +51,9 @@ export type RestoreRefusalCode = "forbidden" | "locked" | "rate_limited" | "inva
     // W17-ii (compose types)
     | "raw_refused" | "render_missing" | "policy_refused" | "approval_invalid"
     // W16b (stored restore-time overrides)
-    | "override_conflict" | "overrides_changed";
+    | "override_conflict" | "overrides_changed"
+    // #156: the agent has not reported its capabilities for CAPABILITY_MAX_AGE_MS (stock agent replaced a fork agent, or the agent is gone)
+    | "capabilities_stale";
 export type RestoreRefusal = {ok: false; code: RestoreRefusalCode; retryAfterSeconds?: number};
 export type RestoreEnqueueResult = {ok: true; taskId: string; seq: number; notAfter: string} | RestoreRefusal;
 
@@ -216,6 +218,7 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
             const [e] = await tx.select().from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, targetAgentId));
             if (!e || e.revokedAt) return deny("not_enrolled", {}, {}, tx);
             if (!e.enabled) return deny("agent_disabled", {}, {}, tx);
+            if (capabilitiesStale(e.capabilitiesSeenAt, now)) return deny("capabilities_stale", {seenAt: e.capabilitiesSeenAt?.toISOString()}, {}, tx); // #156: never sign a task the agent will not run
             const requires = [...TASK_REQUIRES[type]];
             if (!requires.every((c) => e.capabilities.includes(c))) return deny("capability_missing", {requires}, {}, tx);
             const taskKey = await loadTaskKey(d, e);

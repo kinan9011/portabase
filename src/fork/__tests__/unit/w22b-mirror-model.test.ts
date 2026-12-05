@@ -1,13 +1,13 @@
 import {describe, expect, it} from "vitest";
-import {CreateMirrorRequest} from "@/fork/mirror/service";
+import {CreateMirrorRequest, PREVIEW_RATE} from "@/fork/mirror/service";
 import {HTTP_PATH_RE} from "@/fork/mirror/payload-schema";
-import {GATES, MIRROR_REASONS, MIRROR_STEPS, keepConfirmPhrase} from "@/fork/mirror/vocab";
+import {GATES, LIMIT_CAPS, LIMIT_DEFAULTS, LIMIT_FLOORS, MIRROR_REASONS, MIRROR_STEPS, keepConfirmPhrase} from "@/fork/mirror/vocab";
 import type {MirrorView} from "@/fork/mirror/view";
 import {MIRROR_AGENT_CODES} from "@/fork/restore-tasks/codes";
 import {STACK_DETAILS} from "@/fork/ui/labels";
 import {mirrorEntry} from "@/fork/ui/mirrors/entry";
 import {BANNER, ENV_ACTION_TEXT, GATE_TEXT, MIRROR_REFUSAL_TEXT, MIRRORS, REASON_TEXT, RUNNER_REASON_TEXT, STEP_TEXT, reasonText, refusalText, retryText} from "@/fork/ui/mirrors/labels";
-import {HTTP_PATH_RE_LOCAL, NAME_RE, buildCreateInput, changedCount, createBlockReason, defaultAccess, defaultMirrorName, keepPending, settled, type ServiceFacts} from "@/fork/ui/mirrors/wizard/model";
+import {DEFAULT_LIMITS_TEXT, HTTP_PATH_RE_LOCAL, NAME_RE, buildCreateInput, parseLimits, changedCount, createBlockReason, defaultAccess, defaultMirrorName, keepPending, settled, type ServiceFacts} from "@/fork/ui/mirrors/wizard/model";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const web: ServiceFacts = {name: "web", ports: [{target: 8080, protocol: "tcp", published: true}], database: null, env: [{key: "APP_NAME", recommended: "keep"}, {key: "DB_PASSWORD", recommended: "rotate"}, {key: "SMTP_URL", recommended: "disable"}]};
@@ -68,6 +68,54 @@ describe("buildCreateInput (DD-5)", () => {
         expect(CreateMirrorRequest.safeParse(out).success).toBe(true);
     });
     it("http_path null (no web page) is accepted", () => expect(CreateMirrorRequest.safeParse(buildCreateInput({...base, httpPath: null}, [web])).success).toBe(true));
+});
+
+describe("preview rate limit (#207)", () => {
+    it("pins the value: 20 previews per minute per user", () => expect(PREVIEW_RATE).toEqual({limit: 20, windowMs: 60_000}));
+});
+
+describe("resource limits (#207)", () => {
+    const base = {stackId: ID, rpId: ID, runnerAgentId: ID, name: "my-shop-1", access: {service: "web", target: 8080}, httpPath: "/" as string | null, actions: {}, typed: {}, ack: true};
+    const lim = (o: Partial<typeof DEFAULT_LIMITS_TEXT> = {}) => ({...DEFAULT_LIMITS_TEXT, ...o});
+    it("the default text equals the server defaults (1 GiB / 512 / 1 CPU) and parses to 'omit limits'", () => {
+        expect(DEFAULT_LIMITS_TEXT).toEqual({memMiB: "1024", pids: "512", cpus: "1"});
+        expect(parseLimits(DEFAULT_LIMITS_TEXT)).toEqual({ok: true, limits: undefined});
+        expect(LIMIT_DEFAULTS).toEqual({mem_bytes: 1073741824, pids: 512, nano_cpus: 1_000_000_000});
+    });
+    it("floor and cap are accepted, one step outside is refused (per field)", () => {
+        expect(parseLimits(lim({memMiB: "32", pids: "16", cpus: "0.1"}))).toEqual({ok: true, limits: {mem_bytes: LIMIT_FLOORS.mem_bytes, pids: LIMIT_FLOORS.pids, nano_cpus: LIMIT_FLOORS.nano_cpus}});
+        expect(parseLimits(lim({memMiB: "8192", pids: "4096", cpus: "4"}))).toEqual({ok: true, limits: {mem_bytes: LIMIT_CAPS.mem_bytes, pids: LIMIT_CAPS.pids, nano_cpus: LIMIT_CAPS.nano_cpus}});
+        expect(parseLimits(lim({memMiB: "31"}))).toEqual({ok: false, fields: ["memMiB"]});
+        expect(parseLimits(lim({memMiB: "8193"}))).toEqual({ok: false, fields: ["memMiB"]});
+        expect(parseLimits(lim({pids: "15"}))).toEqual({ok: false, fields: ["pids"]});
+        expect(parseLimits(lim({pids: "4097"}))).toEqual({ok: false, fields: ["pids"]});
+        expect(parseLimits(lim({cpus: "0.05"}))).toEqual({ok: false, fields: ["cpus"]});
+        expect(parseLimits(lim({cpus: "4.1"}))).toEqual({ok: false, fields: ["cpus"]});
+        expect(parseLimits({memMiB: "0", pids: "0", cpus: "0"})).toEqual({ok: false, fields: ["memMiB", "pids", "cpus"]});
+    });
+    it.each([["", "512", "1"], ["1e3", "512", "1"], ["-5", "512", "1"], ["1024.5", "512", "1"], ["1024", "512.5", "1"], ["1024", "512", "1.25"], ["1024", "512", "abc"], ["1024", "512", ""], ["0x400", "512", "1"], ["999999999", "512", "1"]])("garbage %j / %j / %j is refused", (m, p, c) => {
+        expect(parseLimits({memMiB: m!, pids: p!, cpus: c!}).ok).toBe(false);
+    });
+    it("surrounding spaces are tolerated; an edited value is converted to bytes / nano CPUs", () => {
+        expect(parseLimits({memMiB: " 2048 ", pids: " 1000", cpus: "2.5 "})).toEqual({ok: true, limits: {mem_bytes: 2048 * 1048576, pids: 1000, nano_cpus: 2_500_000_000}});
+    });
+    it("one non-default field is enough to send all three; the request passes the server schema at the boundaries and fails above the cap", () => {
+        const p = parseLimits(lim({pids: "1024"}));
+        if (!p.ok) throw new Error("parse");
+        expect(p.limits).toEqual({mem_bytes: LIMIT_DEFAULTS.mem_bytes, pids: 1024, nano_cpus: LIMIT_DEFAULTS.nano_cpus});
+        const out = buildCreateInput({...base, limits: p.limits}, [web]);
+        expect(out.policy.limits).toEqual(p.limits);
+        expect(CreateMirrorRequest.safeParse(out).success).toBe(true);
+        for (const lim of [{mem_bytes: LIMIT_CAPS.mem_bytes, pids: LIMIT_CAPS.pids, nano_cpus: LIMIT_CAPS.nano_cpus}, {mem_bytes: LIMIT_FLOORS.mem_bytes, pids: LIMIT_FLOORS.pids, nano_cpus: LIMIT_FLOORS.nano_cpus}]) {
+            expect(CreateMirrorRequest.safeParse(buildCreateInput({...base, limits: lim}, [web])).success).toBe(true);
+        }
+        // the SERVER bound holds even if a client sends more than the wizard would
+        for (const lim of [{mem_bytes: LIMIT_CAPS.mem_bytes + 1, pids: 512, nano_cpus: 1e9}, {mem_bytes: 1073741824, pids: LIMIT_CAPS.pids + 1, nano_cpus: 1e9}, {mem_bytes: 1073741824, pids: 512, nano_cpus: LIMIT_CAPS.nano_cpus + 1},
+            {mem_bytes: LIMIT_FLOORS.mem_bytes - 1, pids: 512, nano_cpus: 1e9}, {mem_bytes: 1073741824, pids: LIMIT_FLOORS.pids - 1, nano_cpus: 1e9}, {mem_bytes: 1073741824, pids: 512, nano_cpus: LIMIT_FLOORS.nano_cpus - 1}]) {
+            expect(CreateMirrorRequest.safeParse(buildCreateInput({...base, limits: lim}, [web])).success, JSON.stringify(lim)).toBe(false);
+        }
+    });
+    it("untouched limits are omitted from the request (the server keeps its defaults)", () => expect(buildCreateInput(base, [web]).policy).not.toHaveProperty("limits"));
 });
 
 describe("keepPending / changedCount", () => {

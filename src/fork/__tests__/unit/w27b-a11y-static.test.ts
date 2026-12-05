@@ -1,7 +1,7 @@
 import {existsSync, readdirSync, readFileSync, statSync} from "node:fs";
 import path from "node:path";
 import {describe, expect, it} from "vitest";
-import {KIT} from "@/fork/ui/labels";
+import {INTEGRATIONS_PAGE, KIT} from "@/fork/ui/labels";
 import {AGENT_CHANNEL} from "@/fork/ui/agent-channel/labels";
 
 // W27b static guards (plan-W27b §5.1): they fail when a fixed WCAG defect comes back.
@@ -63,6 +63,12 @@ describe("W27b static guards", () => {
         expect(withPurpose.sort()).toEqual([
             "src/fork/ui/agent-channel/agent-channel-panel.client.tsx: {`pw-${a.id}`}", "src/fork/ui/kit/kit-extras.client.tsx: \"kek-password\"", "src/fork/ui/kit/kit-panel.client.tsx: \"kit-password\"",
         ].sort());
+    });
+
+    it("D-07: the integrations page is titled (WCAG 2.4.2, #169)", () => {
+        const page = read(path.join(APP, "(admin)/integrations/page.tsx"));
+        expect(page).toContain("export const metadata: Metadata = {title: INTEGRATIONS_PAGE.title};");
+        expect(INTEGRATIONS_PAGE.title).toBe("Integrations");
     });
 
     it("D-07: the agent-channel and recovery-kit pages are titled", () => {

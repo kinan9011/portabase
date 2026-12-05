@@ -97,6 +97,8 @@ async function mirrorPlan(d: MirrorDeps, db: ForkDb, a: {rpId: string; runnerAge
 
 // ---- preview (W22b Review step: no write) -----------------------------------------------------------------------------------------------
 export const PreviewMirrorRequest = z.strictObject({stackId: z.uuid(), rpId: z.uuid(), runnerAgentId: z.uuid()});
+/** #207: the preview plans a restore (reads + CPU, no write); its own bucket so a busy wizard never eats the create budget. */
+export const PREVIEW_RATE = {limit: 20, windowMs: 60_000} as const;
 export async function previewMirrorPlan(d: MirrorDeps, raw: unknown): Promise<{ok: true; outcome: string; blockers: string[]; actions: number; containsPersonalData: boolean | null; optIn: boolean; runnerIsolation: string} | MirrorRefusal> {
     const input = PreviewMirrorRequest.safeParse(raw);
     if (!d.principal) return refuse("forbidden");
@@ -106,6 +108,8 @@ export async function previewMirrorPlan(d: MirrorDeps, raw: unknown): Promise<{o
     if (!g.ok) return g;
     if (!enabledOf(d)) { await audit("denied", {reason: "mirrors_disabled"}, g.organizationId); return refuse("mirrors_disabled"); }
     const now = nowOf(d);
+    const rl = (d.rate ?? checkRate)(`mirror-preview:${d.principal.userId}`, PREVIEW_RATE.limit, PREVIEW_RATE.windowMs, now.getTime());
+    if (!rl.ok) { await audit("denied", {reason: "rate_limited"}, g.organizationId); return refuse("rate_limited", {retryAfterSeconds: rl.retryAfterSeconds}); }
     const [stack] = await d.db.select().from(forkStack).where(eq(forkStack.id, input.data.stackId));
     const [rp] = await d.db.select({stackId: forkRecoveryPoint.stackId}).from(forkRecoveryPoint).where(eq(forkRecoveryPoint.id, input.data.rpId));
     if (!stack || !rp || rp.stackId !== stack.id) return refuse("not_found");

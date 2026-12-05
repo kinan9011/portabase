@@ -1,3 +1,4 @@
+import type {Metadata} from "next";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {currentUser} from "@/lib/auth/current-user";
@@ -10,14 +11,15 @@ import {currentForkMode} from "@/fork/mode";
 import {forkBannerText} from "@/fork/self-check";
 import {NonAdminExplanation} from "@/fork/ui/integrations/empty-states";
 import {IntegrationsViewClient} from "@/fork/ui/integrations/integrations-view.client";
-import {KIT} from "@/fork/ui/labels";
+import {INTEGRATIONS_PAGE, KIT} from "@/fork/ui/labels";
 
 // Instance-level Integrations page under (admin) (D35). Server component: authorises, loads the key-free read model, hands it to the client view.
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = {title: INTEGRATIONS_PAGE.title};
 
 const Head = ({kitLink = false}: {kitLink?: boolean}) => (
     <>
-        <PageHeader><PageTitle>Integrations</PageTitle></PageHeader>
+        <PageHeader><PageTitle>{INTEGRATIONS_PAGE.title}</PageTitle></PageHeader>
         <PageDescription>Connect external systems that Portabase reads inventory from. Integrations never replace Portabase storage, agents or recovery points.</PageDescription>
         {kitLink && <Link href="/dashboard/integrations/recovery-kit" data-testid="kit-link" className="w-fit text-sm font-medium underline underline-offset-4">{KIT.page.entryLink}</Link>}
     </>

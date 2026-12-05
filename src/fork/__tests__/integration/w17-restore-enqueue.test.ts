@@ -145,6 +145,24 @@ describe("restore task enqueue (the only builder of restore tasks)", () => {
         expect(await q("select 1 from fork_agent_task where agent_id=$1", [w.agent])).toHaveLength(0);
     });
 
+    it("#156: capabilities not reported for over 15 min ⇒ capabilities_stale (audited, no task); a fresh or never-reported timestamp passes", async () => {
+        const w = await seedW17World(t, kek, key, admin, {org});
+        const c = await planFor(w);
+        const seen = (ms: number) => pool.query("update fork_agent_enrollment set capabilities_seen_at=$2 where agent_id=$1", [w.agent, new Date(NOW.getTime() - ms)]);
+        const cleanup = () => ({type: "restore_cleanup", planId: c.planId, planHash: c.planHash, restoreId: randomUUID(), cleanup: {workspace: true, volumes: false, networks: false, containers: false}});
+        await seen(15 * 60_000 + 1);
+        expect(await enqueueRestoreTask(asAdmin(), stage(w, c))).toMatchObject({ok: false, code: "capabilities_stale"});
+        expect(await enqueueRestoreTask(asAdmin(), cleanup())).toMatchObject({ok: false, code: "capabilities_stale"});
+        expect(await q("select 1 from fork_agent_task where agent_id=$1", [w.agent])).toHaveLength(0);
+        expect(await audits()).toContainEqual(expect.objectContaining({action: "fork.restore_task.denied", result: "denied", d: expect.objectContaining({reason: "capabilities_stale", type: "restore_stage"})}));
+        await seen(15 * 60_000); // exactly at the limit
+        expect(await enqueueRestoreTask(asAdmin(), stage(w, c))).toMatchObject({ok: true});
+        await seen(60_000);
+        expect(await enqueueRestoreTask(asAdmin(), cleanup())).toMatchObject({ok: true});
+        await pool.query("update fork_agent_enrollment set capabilities_seen_at=null where agent_id=$1", [w.agent]); // never reported: the capability list decides, not this check
+        expect(await enqueueRestoreTask(asAdmin(), cleanup())).toMatchObject({ok: true});
+    });
+
     it("forged manifests: other key, tampered byte, other RP (rollback), sha ≠ plan", async () => {
         const w = await seedW17World(t, kek, key, admin, {org});
         const c = await planFor(w);

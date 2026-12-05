@@ -1,5 +1,5 @@
 import type {MirrorView} from "@/fork/mirror/view";
-import {keepConfirmPhrase, TERMINAL_REVISION_STATES} from "@/fork/mirror/vocab";
+import {keepConfirmPhrase, LIMIT_CAPS, LIMIT_DEFAULTS, LIMIT_FLOORS, TERMINAL_REVISION_STATES} from "@/fork/mirror/vocab";
 import type {EnvActionKey, RunnerReasonKey} from "@/fork/ui/mirrors/labels";
 import {MIRRORS} from "@/fork/ui/mirrors/labels";
 
@@ -37,12 +37,40 @@ export function defaultMirrorName(stackName: string, seq: number): string {
 /** The key's current action: the user's choice, else the recommended one. */
 export const actionOf = (actions: Actions, svc: string, key: string, recommended: EnvClass): EnvActionKey => actions[svc]?.[key] ?? recommended;
 
+/** Wire shape of `MirrorPolicyInput.limits` (the server re-validates with the same floors and caps: never trust this parse). */
+export type LimitsInput = {mem_bytes: number; pids: number; nano_cpus: number};
+export type LimitsText = {memMiB: string; pids: string; cpus: string};
+export type LimitField = keyof LimitsText;
+const MIB = 1_048_576;
+/** Step 3 starts on the server defaults (OD-W22a-4). */
+export const DEFAULT_LIMITS_TEXT: LimitsText = {memMiB: String(LIMIT_DEFAULTS.mem_bytes / MIB), pids: String(LIMIT_DEFAULTS.pids), cpus: String(LIMIT_DEFAULTS.nano_cpus / 1e9)};
+
+/**
+ * Operator text → limits (#207). Whole MiB, whole processes, CPUs with at most one decimal; every value inside `LIMIT_FLOORS`..`LIMIT_CAPS` (both ends allowed).
+ * `limits: undefined` = every field is the default, so the request omits it and the server keeps its defaults. Invalid ⇒ the offending fields (never a partial value).
+ */
+export function parseLimits(t: LimitsText): {ok: true; limits: LimitsInput | undefined} | {ok: false; fields: LimitField[]} {
+    const mem = /^\d{1,6}$/.test(t.memMiB.trim()) ? Number(t.memMiB.trim()) * MIB : NaN;
+    const pids = /^\d{1,6}$/.test(t.pids.trim()) ? Number(t.pids.trim()) : NaN;
+    const cpus = /^\d{1,2}(\.\d)?$/.test(t.cpus.trim()) ? Math.round(Number(t.cpus.trim()) * 10) * 100_000_000 : NaN;
+    const inside = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
+    const fields: LimitField[] = [];
+    if (!inside(mem, LIMIT_FLOORS.mem_bytes, LIMIT_CAPS.mem_bytes)) fields.push("memMiB");
+    if (!inside(pids, LIMIT_FLOORS.pids, LIMIT_CAPS.pids)) fields.push("pids");
+    if (!inside(cpus, LIMIT_FLOORS.nano_cpus, LIMIT_CAPS.nano_cpus)) fields.push("cpus");
+    if (fields.length > 0) return {ok: false, fields};
+    const same = mem === LIMIT_DEFAULTS.mem_bytes && pids === LIMIT_DEFAULTS.pids && cpus === LIMIT_DEFAULTS.nano_cpus;
+    return {ok: true, limits: same ? undefined : {mem_bytes: mem, pids, nano_cpus: cpus}};
+}
+
 export type CreateChoices = {
     stackId: string; rpId: string; runnerAgentId: string; name: string; access: Access; httpPath: string | null;
     actions: Actions; typed: Record<string, string>; ack: boolean;
+    /** Non-default limits only (`parseLimits(...).limits`); omitted ⇒ the server default. */
+    limits?: LimitsInput;
 };
 
-/** Exactly the `CreateMirrorRequest` shape (DD-5): env holds only OVERRIDES of the compiler default (`keep_exact` always), confirmations only for kept keys, limits omitted (server defaults). */
+/** Exactly the `CreateMirrorRequest` shape (DD-5): env holds only OVERRIDES of the compiler default (`keep_exact` always), confirmations only for kept keys, limits only when the operator changed them (else the server defaults). */
 export function buildCreateInput(c: CreateChoices, services: readonly ServiceFacts[]) {
     const env: Record<string, Record<string, EnvActionKey>> = {};
     const keepConfirmations: Record<string, string> = {};
@@ -55,7 +83,7 @@ export function buildCreateInput(c: CreateChoices, services: readonly ServiceFac
     }
     return {
         stackId: c.stackId, rpId: c.rpId, runnerAgentId: c.runnerAgentId, name: c.name,
-        policy: {v: 1 as const, access: c.access, http_path: c.httpPath, env},
+        policy: {v: 1 as const, access: c.access, http_path: c.httpPath, env, ...(c.limits ? {limits: c.limits} : {})},
         keepConfirmations, acknowledgePrivacy: c.ack,
     };
 }

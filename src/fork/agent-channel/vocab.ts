@@ -83,3 +83,14 @@ export const ROTATION_OVERLAP_HOURS = 24;
 
 /** Per-agent / per-source limits (D2: ≤ 2 req/s per agent). */
 export const RATE = {agent: {limit: 120, windowMs: 60_000}, ip: {limit: 600, windowMs: 60_000}, failedIp: {limit: 30, windowMs: 60_000}} as const;
+
+/**
+ * #156 part 1: capability freshness. The agent polls every `FORK_CHANNEL_POLL_SECONDS` (portabase-agent `fork/config.rs`: 2–300 s, default 5 s) and every poll rewrites
+ * `capabilities` + `capabilities_seen_at`. A stock agent that replaces a fork agent stops polling the lease route, so the stored capabilities go stale while enqueue still passes.
+ * An enqueue is refused when the last report is older than N polls of the LONGEST allowed interval (a slow agent is never refused for being slow). `null` = never reported:
+ * enrolment resets `capabilities` to `[]`, so the capability check already refuses that case.
+ */
+export const AGENT_POLL_MAX_SECONDS = 300;
+export const CAPABILITY_STALE_POLLS = 3;
+export const CAPABILITY_MAX_AGE_MS = CAPABILITY_STALE_POLLS * AGENT_POLL_MAX_SECONDS * 1000;
+export const capabilitiesStale = (seenAt: Date | null, now: Date): boolean => seenAt !== null && now.getTime() - seenAt.getTime() > CAPABILITY_MAX_AGE_MS;

@@ -16,7 +16,7 @@ import {ReasonButton} from "@/fork/ui/disabled-reason";
 import {BANNER, ENV_ACTION_TEXT, MIRRORS, type EnvActionKey, retryText} from "@/fork/ui/mirrors/labels";
 import {BTN, Dropped, MirrorStepIndicator, newHref, } from "@/fork/ui/mirrors/wizard/common.client";
 import {
-    HTTP_PATH_RE_LOCAL, NAME_RE, actionOf, buildCreateInput, changedCount, createBlockReason, defaultAccess, defaultMirrorName, keepPending, keptKeys, type Access, type Actions, type PreviewUi, type ServiceFacts,
+    DEFAULT_LIMITS_TEXT, HTTP_PATH_RE_LOCAL, NAME_RE, actionOf, buildCreateInput, changedCount, createBlockReason, defaultAccess, defaultMirrorName, keepPending, keptKeys, parseLimits, type Access, type Actions, type LimitField, type LimitsText, type PreviewUi, type ServiceFacts,
 } from "@/fork/ui/mirrors/wizard/model";
 import {PLAN_REASON_TEXT, type ReasonCtx} from "@/fork/ui/recovery/labels";
 import {PRIMARY_AA} from "@/fork/ui/recovery/style";
@@ -45,6 +45,7 @@ export function ConfigureSteps({stackId, stackName, rp, runner, source, locked, 
     const [noHttp, setNoHttp] = React.useState(false);
     const [actions, setActions] = React.useState<Actions>({});
     const [typed, setTyped] = React.useState<Record<string, string>>({});
+    const [limitsText, setLimitsText] = React.useState<LimitsText>(DEFAULT_LIMITS_TEXT);
     const [name, setName] = React.useState(() => defaultMirrorName(stackName, rp.sequence));
     const [ack, setAck] = React.useState(false);
     const [preview, setPreview] = React.useState<PreviewState>({kind: "idle"});
@@ -61,6 +62,8 @@ export function ConfigureSteps({stackId, stackName, rp, runner, source, locked, 
     const tcpPorts = svc ? svc.ports.filter((p) => p.protocol === "tcp") : [];
     const pathOk = noHttp || HTTP_PATH_RE_LOCAL.test(httpPath);
     const portOk = access !== null && Number.isInteger(access.target) && access.target >= 1 && access.target <= 65535;
+    const limitsParsed = parseLimits(limitsText);
+    const badLimit = (f: LimitField) => !limitsParsed.ok && limitsParsed.fields.includes(f);
     const links = {source: newHref({step: "source", stack: stackId}), runner: newHref({step: "runner", stack: stackId, point: rp.sequence})};
 
     const runPreview = React.useCallback(async () => {
@@ -79,10 +82,10 @@ export function ConfigureSteps({stackId, stackName, rp, runner, source, locked, 
     const createReason = createBlockReason({preview: previewUi, ack, needsAck, name, locked, keepPending: pending.length, busy});
 
     const create = async () => {
-        if (createReason || !access) return;
+        if (createReason || !access || !limitsParsed.ok) return;
         setBusy(true); setRefusal(null); announce(MIRRORS.review.creating);
         try {
-            const r = await createMirrorAction(buildCreateInput({stackId, rpId: rp.id, runnerAgentId: runner.id, name, access, httpPath: noHttp ? null : httpPath, actions, typed, ack}, services));
+            const r = await createMirrorAction(buildCreateInput({stackId, rpId: rp.id, runnerAgentId: runner.id, name, access, httpPath: noHttp ? null : httpPath, actions, typed, ack, limits: limitsParsed.ok ? limitsParsed.limits : undefined}, services));
             const d = dataOf(r);
             if (d?.ok === true) { announce(MIRRORS.review.created); router.push(`/dashboard/mirrors/${String(d.mirrorId)}`); return; }
             const text = d ? retryText(d.code, d.retryAfterSeconds) : MIRRORS.review.previewError;
@@ -137,7 +140,22 @@ export function ConfigureSteps({stackId, stackName, rp, runner, source, locked, 
                             </div>
                         </>
                     )}
-                    <p className="text-muted-foreground text-sm">{MIRRORS.access.limits}</p>
+                    <fieldset className="space-y-3 rounded-lg border p-3" data-testid="limits">
+                        <legend className="px-1 text-sm font-semibold">{MIRRORS.access.limits.title}</legend>
+                        <p className="text-muted-foreground text-sm">{MIRRORS.access.limits.intro}</p>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            {([["memMiB", MIRRORS.access.limits.mem, MIRRORS.access.limits.memHelp], ["pids", MIRRORS.access.limits.pids, MIRRORS.access.limits.pidsHelp], ["cpus", MIRRORS.access.limits.cpus, MIRRORS.access.limits.cpusHelp]] as const).map(([f, label, help]) => (
+                                <div key={f} className="space-y-1">
+                                    <Label htmlFor={`lim-${f}`} className="font-medium">{label}</Label>
+                                    <Input id={`lim-${f}`} inputMode={f === "cpus" ? "decimal" : "numeric"} value={limitsText[f]} aria-invalid={badLimit(f) || undefined} aria-describedby={`lim-${f}-h`} autoComplete="off" spellCheck={false}
+                                        onChange={(e) => setLimitsText((t) => ({...t, [f]: e.target.value}))}/>
+                                    <p id={`lim-${f}-h`} className="text-sm">{help}</p>
+                                </div>
+                            ))}
+                        </div>
+                        {!limitsParsed.ok && <p data-testid="limits-invalid" className="text-sm font-medium">{MIRRORS.access.limits.invalid}</p>}
+                        <Button type="button" variant="ghost" className="h-auto px-0 font-medium underline underline-offset-4 hover:bg-transparent" onClick={() => setLimitsText(DEFAULT_LIMITS_TEXT)}>{MIRRORS.access.limits.reset}</Button>
+                    </fieldset>
                 </div>
             )}
 
@@ -185,6 +203,7 @@ export function ConfigureSteps({stackId, stackName, rp, runner, source, locked, 
                         <dt className="text-muted-foreground">{MIRRORS.steps.short.source}</dt><dd>{MIRRORS.review.source(rp.sequence)} · {rp.label}</dd>
                         <dt className="text-muted-foreground">{MIRRORS.review.runner}</dt><dd className="break-words">{runner.name}</dd>
                         <dt className="text-muted-foreground">{MIRRORS.review.access}</dt><dd>{access ? `${access.service}:${access.target}` : "-"}{noHttp ? "" : ` ${httpPath}`}</dd>
+                        <dt className="text-muted-foreground">{MIRRORS.review.limits}</dt><dd data-testid="review-limits">{MIRRORS.review.limitsValue(Number(limitsText.memMiB), Number(limitsText.pids), limitsText.cpus)}</dd>
                         <dt className="text-muted-foreground">{MIRRORS.steps.short.data}</dt><dd>{MIRRORS.review.changed(changed)}</dd>
                         <dt className="text-muted-foreground">{MIRRORS.review.kept}</dt><dd data-testid="kept-list">{kept.length === 0 ? MIRRORS.review.none : kept.map((k) => `${k.svc}.${k.key}`).join(", ")}</dd>
                     </dl>
@@ -224,7 +243,7 @@ export function ConfigureSteps({stackId, stackName, rp, runner, source, locked, 
             )}
 
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-start">
-                {step === 3 && <ReasonButton className={`${BTN} ${PRIMARY_AA}`} reason={access === null ? MIRRORS.access.noService : !portOk ? MIRRORS.access.portFree : !pathOk ? MIRRORS.access.pathInvalid : null} onClick={() => setStep(4)}>{MIRRORS.steps.next.data}</ReasonButton>}
+                {step === 3 && <ReasonButton className={`${BTN} ${PRIMARY_AA}`} reason={access === null ? MIRRORS.access.noService : !portOk ? MIRRORS.access.portFree : !pathOk ? MIRRORS.access.pathInvalid : !limitsParsed.ok ? MIRRORS.access.limits.invalid : null} onClick={() => setStep(4)}>{MIRRORS.steps.next.data}</ReasonButton>}
                 {step === 4 && <ReasonButton className={`${BTN} ${PRIMARY_AA}`} reason={pending.length > 0 ? MIRRORS.review.reasons.keep : null} onClick={() => { setPreview({kind: "idle"}); setStep(5); }}>{MIRRORS.steps.next.review}</ReasonButton>}
                 {step === 5 && <ReasonButton className={`${BTN} ${PRIMARY_AA}`} reason={createReason} aria-busy={busy || undefined} onClick={create} data-testid="create-mirror">{busy ? MIRRORS.review.creating : MIRRORS.steps.next.create}</ReasonButton>}
                 {step === 3 ? <Link href={links.runner} className="inline-flex h-9 items-center text-sm font-medium underline underline-offset-4">{MIRRORS.steps.back}</Link>
