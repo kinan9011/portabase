@@ -62,6 +62,7 @@ describe("W27b static guards", () => {
         const withPurpose = SCOPE.flatMap((f) => read(f).split("\n").filter((l) => /<SecretInput\b[^>]*purpose=/.test(l)).map((l) => `${rel(f)}: ${(/name=("[^"]+"|\{`[^`]+`\})/.exec(l) ?? [])[1]}`));
         expect(withPurpose.sort()).toEqual([
             "src/fork/ui/agent-channel/agent-channel-panel.client.tsx: {`pw-${a.id}`}", "src/fork/ui/kit/kit-extras.client.tsx: \"kek-password\"", "src/fork/ui/kit/kit-panel.client.tsx: \"kit-password\"",
+            "src/fork/ui/runner/runner-section.client.tsx: {`runner-pw-${r.agentId}`}",
         ].sort());
     });
 
