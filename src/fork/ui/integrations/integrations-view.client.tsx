@@ -4,7 +4,7 @@ import {useRouter} from "next/navigation";
 import * as React from "react";
 import {Alert, AlertDescription, AlertTitle} from "@/components/ui/alert";
 import type {Outcome, Verification} from "@/fork/arcane/connection-service";
-import type {EnvironmentOutcome} from "@/fork/arcane/environment-service";
+import type {EnvironmentOutcome, RemoveOutcome} from "@/fork/arcane/environment-service";
 import type {IntegrationsView} from "@/fork/arcane/integrations-view";
 import type {SyncNowOutcome} from "@/fork/discovery/sync";
 import {ConnectionCard} from "@/fork/ui/integrations/connection-card";
@@ -14,7 +14,7 @@ import {SetupPath} from "@/fork/ui/integrations/empty-states";
 import {EnvironmentTable} from "@/fork/ui/integrations/environment-table";
 import type {SecretKeyHandle} from "@/fork/ui/integrations/secret-key-input";
 import {type UiResult, useIntegrationsActions } from "@/fork/ui/integrations/use-integrations-actions";
-import {CONNECTION_STATE_LABELS, REFUSAL_COPY, SYNC_COPY, SYNC_ERROR_LABELS} from "@/fork/ui/labels";
+import {CONNECTION_STATE_LABELS, ENVIRONMENT_COPY, REFUSAL_COPY, SYNC_COPY, SYNC_ERROR_LABELS} from "@/fork/ui/labels";
 import {StatusAnnouncer, useAnnounce} from "@/fork/ui/status-announcer";
 import {ToneIcon} from "@/fork/ui/tone-badge";
 
@@ -35,12 +35,13 @@ function Inner({view, lockedReason, forceTransient, initialVerification}: Integr
     const [rotateOpen, setRotateOpen] = React.useState(false);
     const [rotateError, setRotateError] = React.useState<string | null>(null);
     const [formError, setFormError] = React.useState<string | null>(null);
+    const [removeError, setRemoveError] = React.useState<string | null>(null);
     const [verification, setVerification] = React.useState<Verification | null>(initialVerification ?? null);
     const [warnings, setWarnings] = React.useState<string[]>([]);
 
     const router = useRouter();
-    const actions = useIntegrationsActions(keyRef, (r: UiResult<Outcome | EnvironmentOutcome | SyncNowOutcome>, what) => {
-        setRotateError(null); setFormError(null);
+    const actions = useIntegrationsActions(keyRef, (r: UiResult<Outcome | EnvironmentOutcome | SyncNowOutcome | RemoveOutcome>, what) => {
+        setRotateError(null); setFormError(null); setRemoveError(null);
         if (r.kind === "ok" && what === "sync") {
             // the sync RAN: say what it found, from the returned run (code-only), never from a guess
             const run = (r.outcome as Extract<SyncNowOutcome, {ok: true}>).run;
@@ -48,6 +49,7 @@ function Inner({view, lockedReason, forceTransient, initialVerification}: Integr
                 : run.status === "partial" ? SYNC_COPY.announce.partial(run.totals.found) : SYNC_COPY.announce.ok(run.totals.found, run.totals.created + run.totals.changed));
             return;
         }
+        if (r.kind === "ok" && what === "remove-environment") { announce(ENVIRONMENT_COPY.removed); return; }
         if (r.kind === "ok") {
             const o = r.outcome as Outcome & {changed?: string[]};
             if ("verification" in o) { setVerification(o.verification); setWarnings(o.warnings); }
@@ -64,6 +66,7 @@ function Inner({view, lockedReason, forceTransient, initialVerification}: Integr
         const msg = r.kind === "refused" ? (r.message || REFUSAL_COPY[r.code]) : r.message;
         if (what === "rotate") setRotateError(msg);
         if (what === "save") setFormError(msg);
+        if (what === "remove-environment") setRemoveError(msg);
         announce(`Not done: ${msg}`);
     });
 
@@ -79,7 +82,7 @@ function Inner({view, lockedReason, forceTransient, initialVerification}: Integr
     }, [serverSyncing, router]);
     const state = deriveConnectionState(c, transient);
     const pending = actions.save.isPending || actions.test.isPending;
-    const busyEnv = actions.environment.isPending ? (actions.environment.variables?.environmentId ?? null) : null;
+    const busyEnv = actions.environment.isPending ? (actions.environment.variables?.environmentId ?? null) : actions.removeEnvironment.isPending ? (actions.removeEnvironment.variables?.environmentId ?? null) : null;
 
     return (
         <div className="flex flex-col gap-6">
@@ -108,7 +111,7 @@ function Inner({view, lockedReason, forceTransient, initialVerification}: Integr
                     />
                 </section>
             )}
-            {c && <EnvironmentTable view={view} lockedReason={lockedReason} busyId={busyEnv} onChange={(v) => { announce("Saving environment settings…"); actions.environment.mutate(v); }}/>}
+            {c && <EnvironmentTable view={view} lockedReason={lockedReason} busyId={busyEnv} onChange={(v) => { announce("Saving environment settings…"); actions.environment.mutate(v); }} removeError={removeError} onRemove={(id) => { announce("Removing environment…"); actions.removeEnvironment.mutate({environmentId: id}); }}/>}
         </div>
     );
 }

@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import {Button} from "@/components/ui/button";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select";
 import {Switch} from "@/components/ui/switch";
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/components/ui/table";
+import {isOrphanEnvironment} from "@/fork/arcane/orphan";
 import type {IntegrationsEnvironment, IntegrationsView} from "@/fork/arcane/integrations-view";
 import {DangerousActionConfirm} from "@/fork/ui/dangerous-action-confirm";
 import type {EnvVars} from "@/fork/ui/integrations/use-integrations-actions";
@@ -39,19 +41,23 @@ export function AgentStatus({status}: {status: IntegrationsEnvironment["agentSta
  * configuration is locked (§8.2 rule 10); every change is a real server action and the row re-renders from server state.
  * `host_role` → `test` asks for confirmation (D44: production data may be copied to a test host).
  */
-export function EnvironmentTable({view, lockedReason, busyId, onChange}: {view: IntegrationsView; lockedReason: string | null; busyId: string | null; onChange: (v: EnvVars) => void}) {
+export function EnvironmentTable({view, lockedReason, busyId, onChange, onRemove, removeError}: {view: IntegrationsView; lockedReason: string | null; busyId: string | null; onChange: (v: EnvVars) => void; onRemove?: (environmentId: string) => void; removeError?: string | null}) {
     const [pendingRole, setPendingRole] = React.useState<{env: IntegrationsEnvironment} | null>(null);
     const pendingRoleName = React.useRef("");
     if (pendingRole) pendingRoleName.current = pendingRole.env.name;
+    const [pendingRemove, setPendingRemove] = React.useState<{env: IntegrationsEnvironment} | null>(null);
+    const pendingRemoveName = React.useRef("");
+    if (pendingRemove) pendingRemoveName.current = pendingRemove.env.name;
     const locked = !!lockedReason;
     const reasonId = React.useId();
     return (
         <section aria-labelledby="env-heading" className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 id="env-heading" className="text-lg font-semibold">Environments</h2>
+                <h2 id="env-heading" tabIndex={-1} className="text-lg font-semibold outline-none">Environments</h2>
                 <p className="text-muted-foreground text-sm">{ENVIRONMENT_COPY.discoveryHelp}</p>
             </div>
             {locked && <p id={reasonId} className="text-sm font-medium">{lockedReason}</p>}
+            {removeError && <p role="alert" data-testid="remove-error" className={`text-sm font-medium ${TONE_MAP.danger.title}`}>{removeError}</p>}
             {view.environments.length === 0 ? (
                 <p className="text-muted-foreground rounded-lg border p-6 text-sm">No environment found yet. Run Test connection: the key must cover at least one Arcane environment.</p>
             ) : (
@@ -98,6 +104,13 @@ export function EnvironmentTable({view, lockedReason, busyId, onChange}: {view: 
                                         <TableCell className="text-right whitespace-normal">
                                             <Switch checked={e.enabled} aria-label={`Discovery for ${e.name}`} aria-disabled={block || undefined} aria-describedby={locked ? reasonId : undefined} onCheckedChange={(v) => { if (!block) onChange({environmentId: e.id, enabled: v}); }}/>
                                             <span className="text-muted-foreground mt-1 block text-xs">{e.enabled ? "Enabled" : "Disabled"}</span>
+                                            {onRemove && isOrphanEnvironment(e) && (
+                                                <div className="mt-2 flex flex-col items-end gap-1">
+                                                    <Button type="button" variant="outline" size="sm" aria-label={`${ENVIRONMENT_COPY.removeLabel} ${e.name}`} aria-disabled={block || undefined} aria-describedby={locked ? reasonId : undefined}
+                                                        onClick={() => { if (!block) setPendingRemove({env: e}); }}>{ENVIRONMENT_COPY.removeLabel}</Button>
+                                                    <span className="text-muted-foreground block max-w-56 text-xs">{ENVIRONMENT_COPY.orphanHelp}</span>
+                                                </div>
+                                            )}
                                         </TableCell>
                                     </TableRow>
                                 );
@@ -114,6 +127,15 @@ export function EnvironmentTable({view, lockedReason, busyId, onChange}: {view: 
                 confirmLabel="Mark as test host"
                 returnFocus={() => document.querySelector<HTMLElement>(`[aria-label="Host role for ${pendingRoleName.current}"]`)}
                 onConfirm={() => { if (pendingRole) onChange({environmentId: pendingRole.env.id, hostRole: "test"}); setPendingRole(null); }}
+            />
+            <DangerousActionConfirm
+                open={!!pendingRemove}
+                onOpenChange={(o) => { if (!o) setPendingRemove(null); }}
+                title={ENVIRONMENT_COPY.removeTitle(pendingRemove?.env.name ?? (pendingRemoveName.current || "this environment"))}
+                description={<p>{ENVIRONMENT_COPY.removeBody}</p>}
+                confirmLabel={ENVIRONMENT_COPY.removeConfirm}
+                returnFocus={() => document.querySelector<HTMLElement>(`[aria-label="${ENVIRONMENT_COPY.removeLabel} ${pendingRemoveName.current}"]`) ?? document.getElementById("env-heading")}
+                onConfirm={() => { if (pendingRemove) onRemove?.(pendingRemove.env.id); setPendingRemove(null); }}
             />
         </section>
     );

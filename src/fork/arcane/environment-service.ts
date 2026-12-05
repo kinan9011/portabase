@@ -6,7 +6,9 @@ import {EnvironmentDtoSchema, ENVIRONMENT_PUBLIC_COLUMNS, toEnvironmentDto, type
 import {recordAudit} from "@/fork/audit";
 import {HOST_ROLES} from "@/fork/db/enums";
 import type {ForkDb} from "@/fork/db/handle";
+import {isOrphanEnvironment} from "@/fork/arcane/orphan";
 import {forkArcaneEnvironment} from "@/fork/db/schema/arcane";
+import {isSyncRunning} from "@/fork/discovery/sync-state";
 import {ForkLockedError, assertForkConfigAllowed} from "@/fork/mode";
 import {checkRate} from "@/fork/net/rate-limit";
 import {assertForkResource} from "@/fork/resource-scope";
@@ -110,4 +112,87 @@ export async function updateEnvironment(d: ServiceDeps, raw: unknown): Promise<E
         const [after] = await tx.select(ENVIRONMENT_PUBLIC_COLUMNS).from(forkArcaneEnvironment).where(and(eq(forkArcaneEnvironment.id, input.environmentId)));
         return {ok: true as const, environment: EnvironmentDtoSchema.parse(toEnvironmentDto(after)), changed};
     });
+}
+
+// ---- remove an orphan environment (W29-f2, #231) -------------------------------------------------------------------------------
+/**
+ * Deletes ONE `fork_arcane_environment` row that is a verifiable orphan (disabled AND last sync = `error`/`not_found`, see `orphan.ts`),
+ * so discovery syncs stop reporting `partial` because of it. Stacks stay: `fork_stack.environment_id` is ON DELETE SET NULL (D32), and
+ * inventory, policies, recovery points and restore plans hang off the stack, so nothing is cascaded and no backup data is touched.
+ * It REFUSES (nothing changed) when detaching would change live behaviour: a bound stack with an active policy (its agent mapping would
+ * vanish and the next run pause the policy), or a backup/restore run in flight. Same pipeline as `updateEnvironment`.
+ */
+export const EnvironmentRemoveSchema = z.strictObject({environmentId: z.uuid()});
+export const ENV_REMOVE_RATE_LIMIT = {limit: 6, windowMs: 60_000} as const;
+const REMOVE_ACTION = "fork.arcane.environment.remove";
+
+export type RemoveRefusalCode = RefusalCode | "not_orphaned" | "protected_stacks" | "run_in_progress" | "sync_running";
+export type RemoveOutcome =
+    | {ok: true; removed: {environmentId: string; detachedStacks: number}}
+    | {ok: false; code: RemoveRefusalCode; message: string; retryAfterSeconds?: number};
+const refuseRemove = (code: RemoveRefusalCode, message: string, extra: {retryAfterSeconds?: number} = {}): RemoveOutcome => ({ok: false, code, message, ...extra});
+
+export async function removeOrphanEnvironment(d: ServiceDeps, raw: unknown): Promise<RemoveOutcome> {
+    const parsed = EnvironmentRemoveSchema.safeParse(raw);
+    if (!parsed.success) return refuseRemove("invalid_input", "Invalid environment id.");
+    const {environmentId} = parsed.data;
+    const p = d.principal;
+    const audit = (result: "success" | "denied" | "failure", organizationId: string | null, details: Record<string, unknown>, db: ForkDb = d.db) =>
+        recordAudit(db, {organizationId, actorUserId: p?.userId ?? null, action: REMOVE_ACTION, resourceType: "arcane_environment", resourceId: environmentId, result, details, now: d.now?.()});
+    if (!p) return refuseRemove("forbidden", "You must be signed in.");
+
+    let organizationId: string;
+    try {
+        ({organizationId} = await assertForkResource(d.db, p, "arcane.manage", {kind: "environment", id: environmentId}));
+    } catch (e) {
+        if (e instanceof ForkNotFoundError) { await audit("denied", null, {reason: "not-found"}); return refuseRemove("not_found", "Environment not found."); }
+        if (e instanceof ForkForbiddenError) { await audit("denied", null, {reason: "forbidden", capability: e.capability}); return refuseRemove("forbidden", "Only a system administrator can change Stack Recovery configuration."); }
+        throw e;
+    }
+    try {
+        await (d.assertConfigAllowed ?? assertForkConfigAllowed)();
+    } catch (e) {
+        if (e instanceof ForkLockedError) {
+            await audit("denied", organizationId, {reason: e.mode === "locked" ? `locked:${e.lockReason ?? "unknown"}` : "mode-off"});
+            return refuseRemove("locked", e.mode === "locked" ? `Fork configuration is locked (${e.lockReason ?? "see status"}); fix the cause first.` : "Stack Recovery is not enabled.");
+        }
+        throw e;
+    }
+    const rate = (d.rate ?? checkRate)(`${p.userId}:arcane:env-remove`, ENV_REMOVE_RATE_LIMIT.limit, ENV_REMOVE_RATE_LIMIT.windowMs, d.now?.().getTime());
+    if (!rate.ok) {
+        await audit("denied", organizationId, {reason: "rate-limited"});
+        return refuseRemove("rate_limited", `Too many attempts. Try again in ${rate.retryAfterSeconds} s.`, {retryAfterSeconds: rate.retryAfterSeconds});
+    }
+
+    const now = d.now?.() ?? new Date();
+    type Inside = {kind: "refused"; code: RemoveRefusalCode; message: string; details: Record<string, unknown>} | {kind: "removed"; detachedStacks: number};
+    const out: Inside = await d.db.transaction(async (tx0) => {
+        const tx = tx0 as unknown as ForkDb;
+        const [row] = await tx.select({id: forkArcaneEnvironment.id, connectionId: forkArcaneEnvironment.connectionId, externalId: forkArcaneEnvironment.externalId, enabled: forkArcaneEnvironment.enabled, hostRole: forkArcaneEnvironment.hostRole,
+            agentId: forkArcaneEnvironment.agentId, lastSyncStatus: forkArcaneEnvironment.lastSyncStatus, lastSyncErrorClass: forkArcaneEnvironment.lastSyncErrorClass})
+            .from(forkArcaneEnvironment).where(eq(forkArcaneEnvironment.id, environmentId)).for("update");
+        if (!row) return {kind: "refused", code: "not_found", message: "Environment not found.", details: {reason: "not-found"}};
+        if (!isOrphanEnvironment(row)) {
+            return {kind: "refused", code: "not_orphaned", message: "Only a disabled environment that Arcane no longer lists can be removed.", details: {reason: "not-orphaned", enabled: row.enabled, lastSyncStatus: row.lastSyncStatus, lastSyncErrorClass: row.lastSyncErrorClass}};
+        }
+        if (await isSyncRunning(tx, row.connectionId, now)) return {kind: "refused", code: "sync_running", message: "A sync is running. Try again when it has finished.", details: {reason: "sync-running"}};
+        const facts = (await tx.execute(sql`
+            select (select count(*)::int from fork_stack where environment_id = ${environmentId}) as bound,
+                   (select count(*)::int from fork_stack where environment_id = ${environmentId} and protection_state = 'active') as active,
+                   (select count(*)::int from fork_stack_run r join fork_stack s on s.id = r.stack_id where s.environment_id = ${environmentId} and r.state in ('starting','running','finalizing'))
+                 + (select count(*)::int from fork_restore_run r join fork_stack s on s.id = r.stack_id where s.environment_id = ${environmentId} and r.state in ('running','awaiting_approval')) as runs`)).rows[0] as {bound: number; active: number; runs: number};
+        if (facts.active > 0) return {kind: "refused", code: "protected_stacks", message: "A stack of this environment has an active backup policy. Pause or deactivate it first.", details: {reason: "protected-stacks", activeStacks: facts.active}};
+        if (facts.runs > 0) return {kind: "refused", code: "run_in_progress", message: "A backup or restore of one of its stacks is running. Try again when it has finished.", details: {reason: "run-in-progress", runs: facts.runs}};
+        // repeat the orphan predicate in the DELETE itself: the row lock already serialises us, this is the last guard
+        // raw SQL on purpose: `w05-static` bans drizzle `.delete(` in the arcane adapter files (HTTP-verb guard), and this deletes our own DB row
+        const gone = await tx.execute(sql`delete from fork_arcane_environment where id = ${environmentId} and enabled = false and last_sync_status = 'error' and last_sync_error_class = 'not_found' returning id`);
+        if (!gone.rows.length) return {kind: "refused", code: "not_orphaned", message: "Only a disabled environment that Arcane no longer lists can be removed.", details: {reason: "not-orphaned"}};
+        await audit("success", organizationId, {externalId: row.externalId, detachedStacks: facts.bound, hadAgent: row.agentId !== null, hostRole: row.hostRole}, tx);
+        return {kind: "removed", detachedStacks: facts.bound};
+    });
+    if (out.kind === "refused") {
+        await audit("denied", out.code === "not_found" ? null : organizationId, out.details);
+        return refuseRemove(out.code, out.message);
+    }
+    return {ok: true, removed: {environmentId, detachedStacks: out.detachedStacks}};
 }

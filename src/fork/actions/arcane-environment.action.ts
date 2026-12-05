@@ -1,6 +1,6 @@
 "use server";
 
-import {EnvironmentUpdateSchema, updateEnvironment} from "@/fork/arcane/environment-service";
+import {EnvironmentRemoveSchema, EnvironmentUpdateSchema, removeOrphanEnvironment, updateEnvironment} from "@/fork/arcane/environment-service";
 import type {ServiceDeps} from "@/fork/arcane/connection-service";
 import {appDb} from "@/fork/db/handle";
 import {getForkPrincipal} from "@/fork/principal";
@@ -13,3 +13,6 @@ import {userAction} from "@/lib/safe-actions/actions";
 const deps = async (): Promise<ServiceDeps> => ({db: await appDb(), principal: await getForkPrincipal()});
 
 export const updateArcaneEnvironmentAction = userAction.inputSchema(EnvironmentUpdateSchema).action(async ({parsedInput}) => updateEnvironment(await deps(), parsedInput));
+
+/** Remove an orphan environment row (#231): disabled + gone only, stacks/backups kept (detached). */
+export const removeOrphanArcaneEnvironmentAction = userAction.inputSchema(EnvironmentRemoveSchema).action(async ({parsedInput}) => removeOrphanEnvironment(await deps(), parsedInput));

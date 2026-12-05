@@ -69,6 +69,7 @@ export const ACTION_MATRIX: Record<`${string}#${string}`, ActionRow> = {
     "arcane-connection.action.ts#rotateArcaneKeyAction": row("arcane.manage", A, "connection", "connection", true, (_w, id) => ({connectionId: id, apiKey: "arcane_sec_not_a_real_key_0123456789"})),
     "arcane-connection.action.ts#disconnectArcaneAction": row("arcane.manage", A, "connection", "connection", true, (_w, id) => ({connectionId: id})),
     "arcane-environment.action.ts#updateArcaneEnvironmentAction": row("arcane.manage", A, "environment", "environment", true, (_w, id) => ({environmentId: id, enabled: true})),
+    "arcane-environment.action.ts#removeOrphanArcaneEnvironmentAction": row("arcane.manage", A, "environment", "environment", true, (_w, id) => ({environmentId: id})),
     "sync.action.ts#syncArcaneNowAction": row("arcane.manage", A, "connection", "connection", true, (_w, id) => ({connectionId: id}), {whileLocked: "refused"}),
     // ---- recovery kit (W14)
     "dashboard-db.action.ts#declareDashboardDbSourceAction": row("recovery.kit.manage", A, "system", "stack", true, () => ({databaseId: null})),

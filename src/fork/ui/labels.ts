@@ -62,6 +62,10 @@ export const REFUSAL_COPY: Record<string, string> = {
     single_tenant_required: "Stack Recovery needs exactly one organization.",
     already_running: "A sync is already running. It reads the same data; reload to see its result.",
     no_enabled_environment: "Turn on discovery for at least one environment first.",
+    not_orphaned: "Only a disabled environment that Arcane no longer lists can be removed.",
+    protected_stacks: "A stack of this environment has an active backup policy. Pause or deactivate it first.",
+    run_in_progress: "A backup or restore of one of its stacks is running. Try again when it has finished.",
+    sync_running: "A sync is running. Try again when it has finished.",
 };
 export const GENERIC_FAILURE = "The action failed on the server and nothing was changed. Try again; if it keeps failing check the server log.";
 
@@ -78,6 +82,12 @@ export const ENVIRONMENT_COPY = {
     staleEnvironment: "No longer visible to the key. Cached data is kept and marked stale.",
     stale: "Stale: the last sync failed, this is older data.",
     gone: "No longer covered by the Arcane key",
+    orphanHelp: "Arcane no longer lists this environment. Removing it stops sync reporting it as a problem.",
+    removeLabel: "Remove",
+    removeConfirm: "Remove environment",
+    removeTitle: (name: string) => `Remove ${name}?`,
+    removeBody: "The environment row is deleted. Its stacks, backups and recovery points are kept; the stacks stay listed with no environment. Removal is refused while one of them has an active backup policy or a run in progress. This cannot be undone, but a later sync adds back any environment Arcane still lists.",
+    removed: "Environment removed. Its stacks, backups and recovery points were kept.",
 } as const;
 
 export const SYNC_NOW = {
