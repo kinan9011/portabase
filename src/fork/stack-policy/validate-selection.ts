@@ -3,7 +3,7 @@ import {EMPTY_CONTEXT} from "@/fork/completeness/types";
 import type {StackInventoryV1} from "@/fork/inventory/schema";
 import {safeAbsPath} from "@/fork/inventory/labels";
 import {planStack} from "@/fork/materialize/plan";
-import {isAdoptableVolumeName, VOLUME_NAME_RE, type Plan, type Selection} from "@/fork/materialize/types";
+import {isAdoptableVolumeName, sqliteRelativePath, VOLUME_NAME_RE, type Plan, type Selection} from "@/fork/materialize/types";
 
 /**
  * Operator-facing validation of a selection against the stored inventory (W11). Pure: the browser runs it for field-level errors,
@@ -13,7 +13,7 @@ import {isAdoptableVolumeName, VOLUME_NAME_RE, type Plan, type Selection} from "
  */
 export const SELECTION_ISSUE_CODES = [
     "volume_name_path_like", "volume_name_anonymous", "volume_not_in_inventory", "key_unknown",
-    "manual_invalid", "manual_roots_missing", "manual_key_unknown", "db_input_invalid", "db_service_unknown",
+    "manual_invalid", "manual_roots_missing", "manual_key_unknown", "db_input_invalid", "db_service_unknown", "sqlite_volume_invalid", "sqlite_relative_path_invalid",
 ] as const;
 export type SelectionIssueCode = (typeof SELECTION_ISSUE_CODES)[number];
 /** `field` is a stable form location: `volumes`, `keys`, `manual:<index>`, `databases:<service>`. */
@@ -48,7 +48,15 @@ export function validateSelection(inv: StackInventoryV1, sel: Selection, allowed
         else out.push({field: `manual:${i}`, key: manualKeys[i], code: "manual_invalid"});
     });
     const services = new Set(inv.services.filter((s) => s.database_hint).map((s) => s.name));
-    for (const name of Object.keys(sel.databases)) {
+    for (const [name, db] of Object.entries(sel.databases)) {
+        if (db.kind === "sqlite" && services.has(name)) {
+            // #140: where the file sits inside its volume. Both or neither; the same rule the restore planner applies to `mappings.sqlite`. Reported, never fixed.
+            const f = `databases:${name}`;
+            if (db.volume !== undefined || db.relative_path !== undefined) {
+                if (db.volume === undefined || !isAdoptableVolumeName(db.volume) || !volumes.has(db.volume)) out.push({field: f, key: `db:${name}`, code: "sqlite_volume_invalid"});
+                if (db.relative_path === undefined || sqliteRelativePath(db.relative_path) === null) out.push({field: f, key: `db:${name}`, code: "sqlite_relative_path_invalid"});
+            }
+        }
         if (!services.has(name)) out.push({field: `databases:${name}`, key: `db:${name}`, code: "db_service_unknown"});
         else if (plan.skipped.some((s) => s.key === `db:${name}` && s.reason === "db_input_invalid")) out.push({field: `databases:${name}`, key: `db:${name}`, code: "db_input_invalid"});
     }

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group";
@@ -55,9 +56,30 @@ function DbBlock({db, f, st, set, errors, serverIssues, secretRefs, secretPresen
                 </div>
             )}
             {f.mode === "sqlite" && (
-                <div className="flex flex-col gap-1.5">
-                    <Label htmlFor={`${id}-path`}>{C.sqlitePath}<span aria-hidden="true"> *</span></Label>
-                    <Input id={`${id}-path`} className="font-mono" value={f.path} aria-invalid={err("path") ? true : undefined} onChange={(e) => patch({path: e.target.value})} placeholder="/srv/app/data/app.db"/>
+                <div className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-1.5">
+                        <Label htmlFor={`${id}-path`}>{C.sqlitePath}<span aria-hidden="true"> *</span></Label>
+                        <Input id={`${id}-path`} className="font-mono" value={f.path} aria-invalid={err("path") ? true : undefined} onChange={(e) => patch({path: e.target.value})} placeholder="/srv/app/data/app.db"/>
+                    </div>
+                    <p id={`${id}-place`} className="text-muted-foreground text-xs">{C.sqlitePlacementHint}</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1.5">
+                            <Label htmlFor={`${id}-volume`}>{C.sqliteVolume}</Label>
+                            <Input id={`${id}-volume`} className="font-mono" value={f.volume} aria-invalid={err("volume") ? true : undefined} aria-describedby={`${id}-place${err("volume") ? ` ${id}-volume-err` : ""}`} onChange={(e) => patch({volume: e.target.value})}/>
+                            {err("volume") && <p id={`${id}-volume-err`} className="text-destructive text-sm">{C.sqliteVolumeError}</p>}
+                            {f.volume.trim() === "" && db.volumes.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-2" data-testid="sqlite-volume-suggestion">
+                                    <span className="text-muted-foreground text-xs">{C.sqliteDetected(db.volumes.join(", "))}</span>
+                                    {db.volumes.map((v) => <Button key={v} type="button" variant="outline" size="sm" onClick={() => patch({volume: v})}>{C.sqliteUse(v)}</Button>)}
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                            <Label htmlFor={`${id}-relpath`}>{C.sqliteRelPath}</Label>
+                            <Input id={`${id}-relpath`} className="font-mono" value={f.relativePath} aria-invalid={err("relative_path") ? true : undefined} aria-describedby={`${id}-place${err("relative_path") ? ` ${id}-relpath-err` : ""}`} onChange={(e) => patch({relativePath: e.target.value})} placeholder="db/app.db"/>
+                            {err("relative_path") && <p id={`${id}-relpath-err`} className="text-destructive text-sm">{C.sqliteRelPathError}</p>}
+                        </div>
+                    </div>
                 </div>
             )}
             {server.map((e) => <p key={e.code} role="alert" className="text-destructive text-sm">{CONFIGURE.fieldErrors[e.code]}</p>)}

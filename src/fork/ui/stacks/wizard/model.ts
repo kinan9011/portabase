@@ -2,7 +2,7 @@ import type {ActivateInput} from "@/fork/stack-policy/input";
 import {checkChannelRule} from "@/fork/stack-policy/channels";
 import type {ConfigureView} from "@/fork/stack-policy/configure-view";
 import type {PreviewView} from "@/fork/stack-policy/preview";
-import {isAcceptableDbHost, isAdoptableVolumeName, VOLUME_NAME_RE, type Selection} from "@/fork/materialize/types";
+import {isAcceptableDbHost, isAdoptableVolumeName, sqliteRelativePath, VOLUME_NAME_RE, type Selection} from "@/fork/materialize/types";
 import {RetentionPolicySchema, type RetentionPolicy} from "@/fork/recovery/retention-policy";
 import {ScheduleSchema, type Schedule} from "@/fork/schedule/schedule";
 
@@ -11,7 +11,7 @@ import {ScheduleSchema, type Schedule} from "@/fork/schedule/schedule";
  * tests can use it). UX-04: this state is the ONLY copy of the operator's choices until Activate; no password is part of it (passwords live
  * in uncontrolled inputs and are read once at submit).
  */
-export type DbForm = {mode: "dump" | "sqlite" | "files"; host: string; port: string; username: string; database: string; path: string};
+export type DbForm = {mode: "dump" | "sqlite" | "files"; host: string; port: string; username: string; database: string; path: string; volume: string; relativePath: string};
 export type ManualForm = {path: string; covers: string[]};
 export type WizardState = {
     excluded: string[]; includedVolumes: string[]; databases: Record<string, DbForm>; manual: ManualForm[]; accepted: string[];
@@ -29,6 +29,7 @@ export function initialState(view: ConfigureView): WizardState {
             mode: cur?.kind === "dump" ? "dump" : cur?.kind === "sqlite" ? "sqlite" : view.existing.active || d.mode === "unsupported" ? "files" : d.mode === "dump" ? "dump" : "files",
             host: cur?.kind === "dump" ? cur.host : "", port: cur?.kind === "dump" && cur.port ? String(cur.port) : "", username: cur?.kind === "dump" ? cur.username ?? "" : "",
             database: cur?.kind === "dump" ? cur.database ?? "" : "", path: cur?.kind === "sqlite" ? cur.path : "",
+            volume: cur?.kind === "sqlite" ? cur.volume ?? "" : "", relativePath: cur?.kind === "sqlite" ? cur.relative_path ?? "" : "",
         };
     }
     return {
@@ -47,7 +48,7 @@ export function toSelection(st: WizardState, view: ConfigureView): Selection {
         if (f.mode === "dump" && d.mode === "dump") {
             const port = optional(f.port);
             databases[d.service] = {kind: "dump", host: f.host.trim(), ...(port ? {port: Number(port)} : {}), ...(optional(f.username) ? {username: f.username.trim()} : {}), ...(optional(f.database) ? {database: f.database.trim()} : {})};
-        } else if (f.mode === "sqlite" && d.mode === "sqlite") databases[d.service] = {kind: "sqlite", path: f.path.trim()};
+        } else if (f.mode === "sqlite" && d.mode === "sqlite") databases[d.service] = {kind: "sqlite", path: f.path.trim(), ...(optional(f.volume) ? {volume: f.volume.trim()} : {}), ...(optional(f.relativePath) ? {relative_path: f.relativePath.trim()} : {})};
     }
     return {
         includeKeys: [...st.includedVolumes], excludeKeys: [...st.excluded], composeMethod: view.existing.selection.composeMethod, bindMethod: view.existing.selection.bindMethod, databases,
@@ -72,7 +73,7 @@ export function volumeNameError(name: string, view: Pick<ConfigureView, "volumes
     return included.includes(`volume:${n}`) || !excluded.includes(`volume:${n}`) ? "already" : null;
 }
 
-export type DbFieldError = {service: string; field: "host" | "port" | "username" | "database" | "path"};
+export type DbFieldError = {service: string; field: "host" | "port" | "username" | "database" | "path" | "volume" | "relative_path"};
 /** Missing/unacceptable connection fields of the databases set to dump/sqlite (names only). */
 export function dbFieldErrors(st: WizardState, view: ConfigureView): DbFieldError[] {
     const out: DbFieldError[] = [];
@@ -86,7 +87,15 @@ export function dbFieldErrors(st: WizardState, view: ConfigureView): DbFieldErro
             }
             if (f.host.trim() !== "" && !isAcceptableDbHost(f.host.trim())) out.push({service: d.service, field: "host"});
             if (f.port.trim() !== "" && !(Number.isInteger(Number(f.port)) && Number(f.port) >= 1 && Number(f.port) <= 65535)) out.push({service: d.service, field: "port"});
-        } else if (f.mode === "sqlite" && d.mode === "sqlite" && !f.path.trim().startsWith("/")) out.push({service: d.service, field: "path"});
+        } else if (f.mode === "sqlite" && d.mode === "sqlite") {
+            if (!f.path.trim().startsWith("/")) out.push({service: d.service, field: "path"});
+            // #140: placement inside the volume is optional, but both or neither, by the same rules the server and the restore planner apply
+            const vol = f.volume.trim(), rel = f.relativePath.trim();
+            if (vol !== "" || rel !== "") {
+                if (!isAdoptableVolumeName(vol) || !view.volumes.some((v) => v.name === vol)) out.push({service: d.service, field: "volume"});
+                if (sqliteRelativePath(rel) === null) out.push({service: d.service, field: "relative_path"});
+            }
+        }
     }
     return out.filter((e, i, a) => a.findIndex((x) => x.service === e.service && x.field === e.field) === i);
 }

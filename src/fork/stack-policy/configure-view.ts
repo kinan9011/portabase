@@ -3,7 +3,7 @@ import {z} from "zod";
 import type {ForkDb} from "@/fork/db/handle";
 import {safeAbsPath} from "@/fork/inventory/labels";
 import {type StackInventoryV1, parseInventoryStrict} from "@/fork/inventory/schema";
-import {SelectionSchema, DUMP_ENGINES, DUMP_REQUIRED} from "@/fork/materialize/types";
+import {SelectionSchema, DUMP_ENGINES, DUMP_REQUIRED, isAdoptableVolumeName} from "@/fork/materialize/types";
 import {DEFAULT_RETENTION, RetentionPolicySchema} from "@/fork/recovery/retention-policy";
 import {DEFAULT_SCHEDULE, ScheduleSchema, SCHEDULE_PRESETS} from "@/fork/schedule/schedule";
 import {encryptionEnabled, listAvailableChannels} from "@/fork/upstream";
@@ -26,6 +26,8 @@ export const ConfigureViewSchema = z.strictObject({
         service: z.string().max(128), engine: z.string().max(32), basis: z.enum(["image", "port", "mount"]),
         /** `dump` engines need connection fields + (some) a password; `sqlite` needs the agent-visible file path; anything else = file copy only. */
         mode: z.enum(["dump", "sqlite", "unsupported"]), fields: z.array(z.enum(["host", "port", "username", "database"])).max(4), secret: z.boolean(),
+        /** Named volumes this service mounts (inventory, adoptable names only, sorted): the admin CONFIRMS one as the sqlite file's volume (#140), never auto-saved. */
+        volumes: z.array(z.string().max(256)).max(64).default([]),
     })).max(500),
     channels: z.array(z.strictObject({id: z.uuid(), name: z.string().max(255), provider: z.string().max(32), local: z.boolean(), deletable: z.enum(["yes", "no", "not_checked"])})).max(200),
     existing: z.strictObject({
@@ -40,6 +42,12 @@ export const ConfigureViewSchema = z.strictObject({
 });
 export type ConfigureView = z.infer<typeof ConfigureViewSchema>;
 export const SCHEDULE_PRESET_LIST = SCHEDULE_PRESETS;
+
+/** Adoptable named volumes a service mounts, sorted (#140 suggestion for the sqlite file's volume; the admin confirms it). */
+export function serviceNamedVolumes(inv: StackInventoryV1, service: string): string[] {
+    const mine = new Set(inv.services.find((x) => x.name === service)?.mounts ?? []);
+    return [...new Set(inv.mounts.flatMap((m) => (mine.has(m.id) && m.kind === "named_volume" && m.volume_name && isAdoptableVolumeName(m.volume_name) ? [m.volume_name] : [])))].sort().slice(0, 64);
+}
 
 /** One stack of ONE organization, or null (missing / another organization's: no oracle). The caller has already authorised `stacks.backup.manage`. */
 export async function loadConfigureView(db: ForkDb, organizationId: string, stackId: string): Promise<ConfigureView | null> {
@@ -83,6 +91,7 @@ export async function loadConfigureView(db: ForkDb, organizationId: string, stac
                 mode: dump ? "dump" : engine === "sqlite" ? "sqlite" : "unsupported",
                 fields: dump ? [...DUMP_REQUIRED[engine as (typeof DUMP_ENGINES)[number]].fields] : [],
                 secret: dump ? DUMP_REQUIRED[engine as (typeof DUMP_ENGINES)[number]].secret : false,
+                volumes: serviceNamedVolumes(inv, s.name),
             };
         }),
         channels: channels.map((c) => ({id: c.id, name: c.name, provider: c.provider, local: c.provider === "local", deletable: deletableFacet({id: c.id, provider: c.provider})})),

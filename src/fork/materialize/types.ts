@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {SERVICE_NAME} from "@/fork/inventory/labels";
+import {SERVICE_NAME, safePathHint} from "@/fork/inventory/labels";
 
 /**
  * Materializer vocabulary (W10). Pure: no I/O, no upstream imports (only `src/fork/upstream/**` may touch upstream modules).
@@ -10,6 +10,19 @@ import {SERVICE_NAME} from "@/fork/inventory/labels";
 export const VOLUME_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]+$/;
 const ANONYMOUS_VOLUME_RE = /^[0-9a-f]{64}$/;
 export const isAdoptableVolumeName = (n: string): boolean => VOLUME_NAME_RE.test(n) && n.length <= 255 && !ANONYMOUS_VOLUME_RE.test(n);
+
+/**
+ * Where a restored sqlite file sits INSIDE its Docker volume (#140). One rule for the request mapping (`MappingsV1.sqlite`), the stored
+ * selection and the planner: relative, no `..` segment, no `\`, no `$` / `~`, no control chars, bounded. Returns the value unchanged or null
+ * (reject, never sanitise).
+ */
+export function sqliteRelativePath(raw: unknown): string | null {
+    const rel = safePathHint(raw);
+    return rel !== null && !rel.startsWith("/") && !rel.includes("\\") && !rel.includes("$") && !rel.includes("~") ? rel : null;
+}
+/** Shape and bounds only; the rules above (and the volume check) decide, so a stored value that stops validating is rejected by the planner, not dropped at parse. */
+export const SQLITE_VOLUME_MAX = 255;
+export const SQLITE_RELPATH_MAX = 1024;
 
 /** DB host = an operator-chosen network alias the AGENT resolves (ADR-001 §B). Never the loopback of the agent itself. */
 const HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
@@ -44,7 +57,8 @@ export const DbInputSchema = z.discriminatedUnion("kind", [
         host: z.string().max(253), port: z.number().int().min(1).max(65535).optional(),
         username: z.string().min(1).max(255).optional(), database: z.string().min(1).max(255).optional(),
     }),
-    z.strictObject({kind: z.literal("sqlite"), path: absPath}),
+    /** `volume` (source volume name) + `relative_path` (inside it) are optional; the restore planner defaults its sqlite placement from them (#140). */
+    z.strictObject({kind: z.literal("sqlite"), path: absPath, volume: z.string().max(SQLITE_VOLUME_MAX).optional(), relative_path: z.string().max(SQLITE_RELPATH_MAX).optional()}),
 ]);
 export type DbInput = z.infer<typeof DbInputSchema>;
 

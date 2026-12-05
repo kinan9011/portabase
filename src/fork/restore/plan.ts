@@ -2,9 +2,9 @@ import {createHash} from "node:crypto";
 import {canonicalJson} from "@/fork/canonical";
 import {PROJECT_RE as MIRROR_PROJECT_RE} from "@/fork/compose-compiler/rules";
 import {isDockerSocket, isSystemPath, isUnder, normPath} from "@/fork/completeness/rules";
-import {PROJECT_NAME, SERVICE_NAME, safeAbsPath, safePathHint} from "@/fork/inventory/labels";
+import {PROJECT_NAME, SERVICE_NAME, safeAbsPath} from "@/fork/inventory/labels";
 import type {StackInventoryV1} from "@/fork/inventory/schema";
-import {DUMP_ENGINES, isAdoptableVolumeName} from "@/fork/materialize/types";
+import {DUMP_ENGINES, isAdoptableVolumeName, sqliteRelativePath} from "@/fork/materialize/types";
 import {RP_STATUSES} from "@/fork/recovery/status";
 import {PlanInputV1, RestorePlanV1, type Action} from "./schema";
 import {
@@ -63,7 +63,7 @@ export function normalizeInput(i: PlanInputV1): PlanInputV1 {
         mappings: {...i.mappings, select: i.mappings.select && uniqSorted(i.mappings.select)},
         artifacts: sortBy(i.artifacts.map((a) => ({...a, source: a.source && {...a.source, covers_keys: uniqSorted(a.source.covers_keys)}})), (a) => [a.source_name, a.channel_id ?? "", a.id]),
         inventory: i.inventory && normalizeInventory(i.inventory),
-        selection: {sqlite: i.selection.sqlite, manual_paths: uniqSorted(i.selection.manual_paths)},
+        selection: {sqlite: i.selection.sqlite, manual_paths: uniqSorted(i.selection.manual_paths), ...(i.selection.sqlite_placement && Object.keys(i.selection.sqlite_placement).length > 0 ? {sqlite_placement: i.selection.sqlite_placement} : {})},
         target: {
             ...i.target,
             enrollment: i.target.enrollment && {...i.target.enrollment, capabilities: uniqSorted(i.target.enrollment.capabilities)},
@@ -210,6 +210,7 @@ export function planRestore(raw: PlanInputV1): {plan: RestorePlanV1; planHash: s
     const drafts: ActionDraft[] = [];
     const nonSkipped: Group[] = [];
     const volumeDest = new Map<string, string>(); // destination volume name → resource key (for sqlite mappings)
+    const volumeBySource = new Map<string, string>(); // source volume name → the destination name this plan restores it to (translates a stored sqlite placement, #140)
     const inv = inventory;
     const mountById = new Map((inv?.mounts ?? []).map((m) => [m.id, m]));
 
@@ -268,6 +269,7 @@ export function planRestore(raw: PlanInputV1): {plan: RestorePlanV1; planHash: s
                 if (!isAdoptableVolumeName(dest)) { drafts.push(mk(g, {kind: kindOf[kind], phase: "data", op: "create", block: ["volume_name_rejected"], dest: noDest("volume"), ...a})); continue; }
                 const exists = facts.volumes.includes(dest);
                 volumeDest.set(dest, g.key);
+                volumeBySource.set(src, dest);
                 const vd: Action["destination"] = {kind: "volume", name: dest, path: null, relative_path: null};
                 if (existing) drafts.push(mk(g, {kind: kindOf[kind], phase: "data", op: exists ? "replace" : "create", destructive: exists, approval: exists, info: exists ? ["replaces_existing_data"] : [], dest: vd, ...a}));
                 else if (exists) {
@@ -300,14 +302,17 @@ export function planRestore(raw: PlanInputV1): {plan: RestorePlanV1; planHash: s
                 const svc = suffixOf("db:");
                 if (svc === null || !SERVICE_NAME.test(svc)) { drafts.push(mk(g, {kind: kindOf[kind], phase: "db", op: "create", block: ["path_rejected"], dest: noDest("db_service"), ...a})); continue; }
                 if (test) { drafts.push(mk(g, {kind: kindOf[kind], phase: "db", op: "create", block: rootBlock(), service: svc, dest: pathDest("path", scratch("db", svc)), ...a})); continue; }
-                const map = mappings.sqlite?.[svc];
+                // An explicit request mapping always wins; else the placement stored in the policy selection (#140), translated to this plan's destination volume
+                // name (project rename, `mappings.volumes`). A stored value that no longer validates, or whose volume this plan does not restore, is REJECTED below.
+                const stored = input.selection.sqlite_placement?.[svc];
+                const map = mappings.sqlite?.[svc] ?? (stored ? {volume: volumeBySource.get(stored.volume) ?? "", relative_path: stored.relative_path} : undefined);
                 if (!map) {
                     decide("sqlite_placement_unresolved", g.key, true);
                     drafts.push(mk(g, {kind: kindOf[kind], phase: "db", op: "stage_only", approval: true, block: rootBlock(), info: ["sqlite_placement_unresolved"], service: svc, dest: pathDest("stage", rootPath("stage", slug(cands[0].id))), ...a}));
                     continue;
                 }
-                const rel = safePathHint(map.relative_path);
-                const ok = rel !== null && !rel.startsWith("/") && !rel.includes("\\") && !badChars(rel) && volumeDest.has(map.volume);
+                const rel = sqliteRelativePath(map.relative_path);
+                const ok = rel !== null && volumeDest.has(map.volume);
                 if (!ok) { decide("sqlite_mapping_rejected", g.key, true); drafts.push(mk(g, {kind: kindOf[kind], phase: "db", op: "stage_only", block: ["sqlite_mapping_rejected"], service: svc, dest: noDest("stage"), ...a})); continue; }
                 // Replaces a file the SAME plan just created inside the restored volume: not destructive, no approval.
                 drafts.push(mk(g, {kind: kindOf[kind], phase: "db", op: "replace", service: svc, dest: {kind: "volume", name: map.volume, path: null, relative_path: rel}, ...a}));

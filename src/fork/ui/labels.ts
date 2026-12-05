@@ -577,6 +577,13 @@ export const CONFIGURE = {
         unsupported: (engine: string) => `Portabase cannot dump ${engine} in this release. Its files are copied while it runs; the stack stays Partial.`,
         sqlite: "SQLite database file",
         sqlitePath: "Path of the database file as the agent sees it",
+        sqliteVolume: "Volume that holds the file (optional)",
+        sqliteRelPath: "Path of the file inside that volume (optional)",
+        sqlitePlacementHint: "Lets a restore put the file back in the right place on its own. Give both or neither. Example: volume app_data and path db/app.db, with no leading slash.",
+        sqliteVolumeError: "Pick a volume of this stack by its plain name, for example app_data.",
+        sqliteRelPathError: "Use a path inside the volume: no leading slash, no .. , no backslash, no $ or ~.",
+        sqliteDetected: (volumes: string) => `Detected: ${volumes}.`,
+        sqliteUse: (volume: string) => `Use ${volume}`,
         fields: {host: "Host the agent connects to", port: "Port", username: "User", database: "Database", password: "Password"},
         hostHint: "A network name the agent can resolve for this database. localhost does not work: the agent runs elsewhere.",
         passwordStored: "The password is encrypted on the server and never shown again.",
@@ -725,6 +732,8 @@ export const CONFIGURE = {
         manual_key_unknown: "It must cover a resource that needs a manual source.",
         db_input_invalid: "Some database connection fields are missing or not allowed (localhost is not accepted).",
         db_service_unknown: "This service is not a recognised database.",
+        sqlite_volume_invalid: "The volume for the database file must be a named volume of this stack, and the path inside it must be given too.",
+        sqlite_relative_path_invalid: "The path inside the volume is missing or not allowed: no leading slash, no .. , no backslash, no $ or ~.",
     } as Record<string, string>,
 } as const;
 

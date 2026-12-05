@@ -2,6 +2,7 @@ import {z} from "zod";
 import {HOST_ROLES} from "@/fork/db/enums";
 import {ENV_KEY, PROJECT_NAME, SERVICE_NAME} from "@/fork/inventory/labels";
 import {StackInventoryV1} from "@/fork/inventory/schema";
+import {SQLITE_RELPATH_MAX, SQLITE_VOLUME_MAX} from "@/fork/materialize/types";
 import {SOURCE_ROLES} from "@/fork/materialize/vocab";
 import {ARTIFACT_PRESENCE, RP_STATUSES} from "@/fork/recovery/status";
 import {
@@ -26,13 +27,16 @@ const absPath = z.string().min(1).max(1024);
 
 // ---- request side -----------------------------------------------------------------------------------------------------------------
 
+/** One sqlite placement: the destination (or, in `selection.sqlite_placement`, source) volume + the file path inside it. Bounds only; the planner's rules decide. */
+const SqlitePlacement = z.strictObject({volume: z.string().max(SQLITE_VOLUME_MAX), relative_path: z.string().max(SQLITE_RELPATH_MAX)});
+
 /** Non-secret request mappings. Validated by the rules (reasons), not by zod, beyond shape and bounds. */
 export const MappingsV1 = z.strictObject({
     target_project: z.string().regex(PROJECT_NAME).nullable(),
     restore_root: z.string().max(1024).nullable(),
     volumes: z.record(z.string().max(255), z.string().max(255)).refine((r) => Object.keys(r).length <= 500, "too many volume mappings").nullable(),
     select: z.array(z.string().max(1200)).max(2000).nullable(),
-    sqlite: z.record(z.string().regex(SERVICE_NAME), z.strictObject({volume: z.string().max(255), relative_path: z.string().max(1024)})).refine((r) => Object.keys(r).length <= 100, "too many sqlite mappings").nullable(),
+    sqlite: z.record(z.string().regex(SERVICE_NAME), SqlitePlacement).refine((r) => Object.keys(r).length <= 100, "too many sqlite mappings").nullable(),
 });
 export type MappingsV1 = z.infer<typeof MappingsV1>;
 
@@ -87,7 +91,12 @@ export const PlanInputV1 = z.strictObject({
     inventory_content_hash: hex64.nullable(),
     stack: z.strictObject({id: uuid, compose_project: z.string().regex(PROJECT_NAME), environment_id: uuid.nullable(), contains_personal_data: z.boolean().nullable(), test_restore_opt_in: z.boolean(), mirror_opt_in: z.boolean()}),
     /** Non-secret subset of `fork_stack_policy.selection`: sqlite file paths (agent-side absolute) and manual source paths. */
-    selection: z.strictObject({sqlite: z.record(z.string().regex(SERVICE_NAME), absPath), manual_paths: z.array(absPath).max(50)}),
+    /**
+     * Present ONLY when the stored policy carries a sqlite placement (#140): absent otherwise, so the canonical input (and the plan hash) of policies without one is byte-identical to before.
+     * Values are the stored SOURCE volume name + relative path, unvalidated: the planner applies the same rules as for `mappings.sqlite`. A half-set stored entry arrives with `""` for the missing part.
+     */
+    selection: z.strictObject({sqlite: z.record(z.string().regex(SERVICE_NAME), absPath), manual_paths: z.array(absPath).max(50),
+        sqlite_placement: z.record(z.string().regex(SERVICE_NAME), SqlitePlacement).refine((r) => Object.keys(r).length <= 100, "too many sqlite placements").optional()}),
     target: z.strictObject({
         agent_id: uuid, agent_name: z.string().min(1).max(256), archived: z.boolean(),
         /** purpose `mirror` only (W22a): `assertRunnerTarget` ok (designated runner + enrolment + runner.v1, no environment, no DB). Always false otherwise. */

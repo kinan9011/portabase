@@ -29,6 +29,26 @@ const RP_VERIFIED = RP_STATUSES[2];
 /** Hash of the shared deny rule file (the informational findings of a plan are tied to this exact rule set). */
 export const DENY_RULES_SHA256 = createHash("sha256").update(canonicalJson(denyRules)).digest("hex");
 
+/**
+ * The non-secret subset of `fork_stack_policy.selection` the planner sees. `placement` (#140) carries the stored sqlite volume + relative path RAW (a half-set
+ * entry gets `""` for the missing part), only for services with a valid agent-side sqlite path: the planner validates it exactly like `mappings.sqlite`.
+ * A selection that does not parse yields nothing (as before).
+ */
+export function nonSecretSelection(raw: unknown): {sqlite: Record<string, string>; manual: string[]; placement: Record<string, {volume: string; relative_path: string}>} {
+    const sqlite: Record<string, string> = {};
+    const manual: string[] = [];
+    const placement: Record<string, {volume: string; relative_path: string}> = {};
+    const sel = SelectionSchema.safeParse(raw ?? {});
+    if (sel.success) {
+        for (const [svc, d] of Object.entries(sel.data.databases)) if (d.kind === "sqlite" && safeAbsPath(d.path)) {
+            sqlite[svc] = d.path;
+            if (d.volume !== undefined || d.relative_path !== undefined) placement[svc] = {volume: d.volume ?? "", relative_path: d.relative_path ?? ""};
+        }
+        for (const m of sel.data.manual) if (safeAbsPath(m.path)) manual.push(m.path);
+    }
+    return {sqlite, manual, placement};
+}
+
 export type LoadRequest = {rpId: string; targetAgentId: string; purpose: RestorePurpose; mode: RestoreMode; mappings: MappingsV1};
 export type LoadResult =
     | {ok: true; input: PlanInputV1; organizationId: string; stackId: string}
@@ -79,13 +99,7 @@ export async function loadPlanInput(db: ForkDb, req: LoadRequest, o: {principal:
 
     // non-secret subset of the policy selection (the upstream `databases` row is never read)
     const [policy] = await db.select({selection: forkStackPolicy.selection}).from(forkStackPolicy).where(eq(forkStackPolicy.stackId, stack.id));
-    const sel = SelectionSchema.safeParse(policy?.selection ?? {});
-    const sqlite: Record<string, string> = {};
-    const manual: string[] = [];
-    if (sel.success) {
-        for (const [svc, d] of Object.entries(sel.data.databases)) if (d.kind === "sqlite" && safeAbsPath(d.path)) sqlite[svc] = d.path;
-        for (const m of sel.data.manual) if (safeAbsPath(m.path)) manual.push(m.path);
-    }
+    const {sqlite, manual, placement} = nonSecretSelection(policy?.selection);
 
     // target: enrolment, environments, last-known facts
     const [enr] = await db.select({enabled: forkAgentEnrollment.enabled, revokedAt: forkAgentEnrollment.revokedAt, capabilities: forkAgentEnrollment.capabilities}).from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, agentRow.id));
@@ -125,7 +139,7 @@ export async function loadPlanInput(db: ForkDb, req: LoadRequest, o: {principal:
         },
         artifacts, inventory, inventory_content_hash: inventory ? contentHash(inventory) : null,
         stack: {id: stack.id, compose_project: stack.composeProject, environment_id: stack.environmentId, contains_personal_data: stack.containsPersonalData, test_restore_opt_in: stack.testRestoreOptInAt !== null, mirror_opt_in: stack.mirrorOptInAt !== null},
-        selection: {sqlite, manual_paths: manual},
+        selection: {sqlite, manual_paths: manual, ...(Object.keys(placement).length > 0 ? {sqlite_placement: placement} : {})},
         target: {
             agent_id: agentRow.id, agent_name: agentRow.name, archived: agentRow.archived,
             runner_eligible: req.purpose === "mirror" ? (await assertRunnerTarget(db, agentRow.id)).ok : false,
