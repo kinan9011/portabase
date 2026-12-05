@@ -129,6 +129,8 @@ scripts/fork/recover/portabase-recover restore --yes --kit KIT --stack STACKID -
 
 **Protect the new machine again (important):**
 
+If your dashboard still works and you restored with it, open the finished restore under *Recovery* and use **Protect this stack again**. It sets up the restored stack's backups on the new machine with the old stack's schedule, retention and storage, and shows first what it will set up and what it cannot carry over. It does not delete the old machine's sources. Then run one backup and check that it succeeds. The steps below do the same by hand.
+
 1. Install a Portabase agent on the new machine and add it to your dashboard.
 2. Re-bind the sources (files, volumes, databases) to the new agent and run **one backup now**.
 3. Confirm that backup succeeds. Until it does, the new machine has **no fresh backup**.

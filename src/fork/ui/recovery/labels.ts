@@ -389,3 +389,77 @@ export const GENERIC_FAILURE_TEXT = (machine: string) => `The step failed on ${m
 
 /** Used by the unit test: every closed code list the UI must have a sentence for. */
 export const VOCABULARIES = {REASONS, REFUSALS, DENY_RULE_IDS, PRECONDITIONS, ACTION_KINDS, ACTION_OPS, RESTORE_STEPS, ORCH_REASONS, RESTORE_REASONS, RESTORE_RUN_STATES} as const;
+
+// ---- #148 "Protect this stack again" ---------------------------------------------------------------------------------------------------
+type AdoptCode = import("@/fork/restore-run/adopt").AdoptReason | import("@/fork/stack-policy/activate").ActivateReason
+    | "forbidden" | "not_found" | "locked" | "rate_limited" | "invalid_input" | "failed";
+const SET_UP_ON_STACK = "Set up protection on the stack page instead.";
+/** One fixed sentence per closed code (service reasons first, then transport codes). Nothing the agent or the server says reaches the page. */
+export const ADOPT_REASON_TEXT: Record<AdoptCode, string> = {
+    run_not_succeeded: "Only a finished restore can be protected again.",
+    purpose_not_eligible: "A test restore is a scratch copy: it is not protected.",
+    mode_not_eligible: `Only a restore of the whole stack can be protected from here. ${SET_UP_ON_STACK}`,
+    no_compose: "This restore did not start the app, so there is no stack to protect on the new machine.",
+    plan_invalid: `The restore's plan could not be checked. ${SET_UP_ON_STACK}`,
+    target_agent_gone: "The new machine's Portabase agent is no longer available.",
+    target_stack_not_found: "The dashboard does not know the restored stack yet. Sync the new machine's environment, then come back.",
+    target_ambiguous: `More than one stack on the new machine matches. ${SET_UP_ON_STACK}`,
+    same_stack: "The restore went back onto the same stack; its protection did not change.",
+    source_not_protected: `The old stack had no active backup policy to carry over. ${SET_UP_ON_STACK}`,
+    already_protected: "This stack is already protected on the new machine.",
+    no_inventory: "The dashboard has no inventory of the restored stack yet. Sync the new machine's environment, then try again.",
+    stack_gone: "The restored stack is no longer on the new machine.",
+    no_agent: "The new machine's environment is not linked to a Portabase agent.",
+    agent_unavailable: "The new machine's Portabase agent is not available to you.",
+    agent_version: "The new machine's Portabase agent is too old to back up stacks. Update it, then try again.",
+    environment_disabled: "The new machine's environment is not enabled.",
+    channels_unavailable: `A storage channel of the old stack is no longer available. ${SET_UP_ON_STACK}`,
+    no_channel_selected: `The old stack had no storage channel. ${SET_UP_ON_STACK}`,
+    local_only_channels: "The old stack only used storage on the dashboard host, which is lost with it. Add an off-host channel on the stack page.",
+    encryption_required: "Encryption must be switched on in the instance settings first.",
+    secret_required: "Enter the password of every database listed.",
+    selection_invalid: `Some of the old stack's choices cannot be used on the new machine. ${SET_UP_ON_STACK}`,
+    project_name_taken: `A project with this stack's name already exists. ${SET_UP_ON_STACK}`,
+    method_change: `A source on the new machine already uses another backup method. ${SET_UP_ON_STACK}`,
+    activation_failed: "The backup sources were prepared, but the schedule could not be switched on. Nothing is scheduled; try again.",
+    forbidden: "Only a system administrator can protect a stack.",
+    not_found: "This restore was not found.",
+    locked: "Configuration is locked, so protection cannot be set up now.",
+    rate_limited: "Too many attempts. Wait a minute, then try again.",
+    invalid_input: "Check the values you entered.",
+    failed: "Nothing was changed. Reload the page and try again.",
+};
+export const adoptReasonText = (code: string): string => (Object.hasOwn(ADOPT_REASON_TEXT, code) ? ADOPT_REASON_TEXT[code as AdoptCode] : ADOPT_REASON_TEXT.failed);
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const ADOPT = {
+    title: "Protect this stack again",
+    intro: (m: string) => `Set up this stack's backups on ${m}, with the old stack's schedule and retention, so scheduled backups run there again.`,
+    review: "Review what will be protected", loading: "Loading what will be protected…",
+    button: "Protect this stack again…", busy: "Setting up protection…",
+    sourcesH: "What will be backed up on the new machine",
+    schedule: (preset: string, tz: string) => `Schedule carried over: ${preset} (${tz}).`,
+    noSchedule: "The old stack's schedule could not be read.",
+    keepLast: (n: number) => `Retention carried over: keeps the last ${n} backups.`,
+    channels: (n: number) => `Backups go to ${plural(n, "storage channel", "storage channels")} of the old stack.`,
+    notCarriedH: "Not carried over (defaults apply on the new machine)",
+    notCarriedKeys: (keys: string[]) => `Choices for items the new machine does not have: ${keys.join(", ")}`,
+    notCarriedDb: (svcs: string[]) => `Database settings for ${svcs.join(", ")}: set them up on the stack page.`,
+    notCarriedManual: (n: number) => plural(n, "manual folder", "manual folders"),
+    notCarriedAccepted: (n: number) => plural(n, "accepted gap", "accepted gaps"),
+    notCarriedStop: (n: number) => plural(n, "service to stop during backups", "services to stop during backups"),
+    passwordH: "Database passwords",
+    passwordHelp: "Needed once to set up the database backup. It is stored encrypted with the source and never shown again.",
+    password: (svc: string) => `Password for ${svc}`,
+    oldKept: "The old machine's backup sources and schedule are not deleted. Remove them yourself once the old machine is switched off.",
+    checkStarted: "What was checked: every service was running right after start. Your data was not checked.",
+    checkProbe: (s: number) => `What was checked: every container was still running ${s} seconds after start. Your data was not checked.`,
+    confirmTitle: "Protect this stack on the new machine?",
+    confirmBody: (n: number, m: string) => `${plural(n, "backup source", "backup sources")} will be set up on ${m}, with the old stack's schedule and retention.`,
+    confirm: "Protect",
+    done: (m: string) => `Protection is set up on ${m}. Run one backup now and check that it succeeds: until then the new machine has no fresh backup.`,
+    nextRun: (t: string) => `Next scheduled backup: ${t}.`,
+    deferred: (n: number) => `${plural(n, "volume source starts", "volume sources start")} after the first volume backup succeeds.`,
+    protectedNow: (m: string) => `This stack is protected on ${m}. Run one backup and check that it succeeds.`,
+    openStack: "Open the stack",
+    manual: "Or do it by hand: recovery guide, Part 5, “Protect the new machine again”.",
+} as const;

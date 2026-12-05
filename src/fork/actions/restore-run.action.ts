@@ -3,6 +3,7 @@
 import {appDb} from "@/fork/db/handle";
 import {fileKeyProvider} from "@/fork/keys";
 import {getForkPrincipal} from "@/fork/principal";
+import {adoptRestoredStack, previewAdoption} from "@/fork/restore-run/adopt";
 import type {RestoreRunDeps} from "@/fork/restore-run/deps";
 import {approveRestorePolicy, cancelRestoreRun, cleanupRestoreRun, startRestoreRun} from "@/fork/restore-run/service";
 import {getRestoreRunView, listRestoreRuns} from "@/fork/restore-run/view";
@@ -23,3 +24,8 @@ export const cancelRestoreRunAction = userAction.inputSchema(z.unknown()).action
 export const cleanupRestoreRunAction = userAction.inputSchema(z.unknown()).action(async ({parsedInput}) => cleanupRestoreRun(await deps(), parsedInput));
 export const getRestoreRunViewAction = userAction.inputSchema(z.unknown()).action(async ({parsedInput}) => getRestoreRunView(await deps(), parsedInput));
 export const listRestoreRunsAction = userAction.inputSchema(z.unknown()).action(async ({parsedInput}) => listRestoreRuns(await deps(), parsedInput));
+
+/** #148: "Protect this stack again". Same thin shape; the services do the gating (system admin on the run and both stacks, D21, rate limit, audit). */
+const adoptDeps = async () => ({db: await appDb(), principal: await getForkPrincipal()});
+export const previewAdoptionAction = userAction.inputSchema(z.unknown()).action(async ({parsedInput}) => previewAdoption(await adoptDeps(), parsedInput));
+export const adoptRestoredStackAction = userAction.inputSchema(z.unknown()).action(async ({parsedInput}) => adoptRestoredStack(await adoptDeps(), parsedInput));

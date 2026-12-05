@@ -47,7 +47,7 @@ function auditKeys(src: string): string[] {
 
 describe("W18a static guards (orchestrator: one task builder, pure vocabulary, honest wording)", () => {
     it("the module scope is exactly the planned files (no execute.ts: the W16 planner directory stays pinned)", () => {
-        expect(FILES.map((f) => path.basename(f)).sort()).toEqual(["deps.ts", "derive.ts", "job.ts", "manifest.ts", "service.ts", "steps.ts", "tick.ts", "view.ts", "vocab.ts"]);
+        expect(FILES.map((f) => path.basename(f)).sort()).toEqual(["adopt.ts", "deps.ts", "derive.ts", "job.ts", "manifest.ts", "service.ts", "steps.ts", "tick.ts", "view.ts", "vocab.ts"]);
     });
     it("vocab.ts and derive.ts are pure: no Date / env / DB / crypto / network / agent-channel", () => {
         for (const n of ["vocab.ts", "derive.ts"]) {
@@ -99,7 +99,7 @@ describe("W18a static guards (orchestrator: one task builder, pure vocabulary, h
         expect(routes).toEqual([]);
         const a = code(path.join(ROOT, "src/fork/actions/restore-run.action.ts"));
         expect(a).toMatch(/^"use server";/);
-        expect((a.match(/export const \w+Action = userAction\.inputSchema\(z\.unknown\(\)\)/g) ?? []).length).toBe(6);
+        expect((a.match(/export const \w+Action = userAction\.inputSchema\(z\.unknown\(\)\)/g) ?? []).length).toBe(8); // #148: + previewAdoptionAction, adoptRestoredStackAction
     });
     it("the job is a runtime-plane task registered once and guarded by the process key", () => {
         const j = code(only("job.ts"));

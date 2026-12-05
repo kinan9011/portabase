@@ -14,13 +14,15 @@ import {latestRender, renderVerdict} from "@/fork/restore-tasks/render";
 import {loadPlanRow} from "@/fork/restore/service";
 import type {StepRecord} from "@/fork/runs/engine";
 import type {RestoreRunDeps} from "./deps";
+import {ADOPT_REASONS, adoptionViewOf, type AdoptionView} from "./adopt";
 import {IntegrityView, integrityViewOf, parseServices} from "./derive";
 import {REASON_RE, SETTLE_SECONDS, STEP_TASK_TYPE, type JournalStep} from "./vocab";
 
 /**
  * Read model for the wizard (W18b). A strict allow-list: ids, hash, codes, states, timestamps, service NAMES + their running/exited state.
  * Never a path, URL, manifest, payload, raw task result, env key or value, user id or policy-view text (unit-tested with canaries).
- * `nextSteps` tells the UI what the operator still has to do by hand (re-attach backups on the new machine: guide Part 5; "Adopt" is deferred, OD-W18a-1).
+ * `nextSteps` tells the UI what the operator still has to do (re-attach backups on the new machine: guide Part 5). `adoption` (#148) says whether the in-app
+ * "Protect this stack again" can run: a state, a closed reason, the restored stack's id and whether the viewer may do it. Never its name or a path.
  */
 const iso = z.string();
 const StepView = z.strictObject({
@@ -54,6 +56,8 @@ export const RestoreRunView = z.strictObject({
     integrity: IntegrityView.nullable(),
     wipe: z.strictObject({state: z.string(), reason: z.string().nullable(), finishedAt: iso.nullable()}).nullable(),
     settleProbe: SettleView.nullable(),
+    /** #148: present only while `nextSteps` has `reattach_backups` (absent for older callers = no panel). */
+    adoption: z.strictObject({state: z.enum(["available", "protected", "unavailable"]), reason: z.enum(ADOPT_REASONS).nullable(), targetStackId: z.uuid().nullable(), allowed: z.boolean()}).nullable().optional(),
 });
 export type RestoreRunView = z.infer<typeof RestoreRunView>;
 
@@ -91,20 +95,21 @@ function settleViewOf(run: RunRow, steps: readonly StepRecord[], journal: readon
         missing: p?.missing ?? [], ignored: p?.ignored ?? 0, truncated: p?.truncated ?? false};
 }
 
-export function toRestoreRunView(run: RunRow, journal: readonly JournalView[], extra: {awaiting: RestoreRunView["awaiting"]; overrides: RestoreRunView["overrides"]; targetProject: string | null}): RestoreRunView {
+export function toRestoreRunView(run: RunRow, journal: readonly JournalView[], extra: {awaiting: RestoreRunView["awaiting"]; overrides: RestoreRunView["overrides"]; targetProject: string | null; adoption?: AdoptionView | null}): RestoreRunView {
     const newest = (step: string) => journal.find((j) => j.step === step) ?? null; // journal is newest-attempt first
     const steps = (run.steps as StepRecord[]).map((s) => {
         const j = s.name in STEP_TASK_TYPE ? newest(s.name) : null;
         return {name: s.name, status: s.status, startedAt: s.startedAt ?? null, finishedAt: s.finishedAt ?? null, code: s.code ?? null, attempts: s.attempts, task: j?.status ? {status: j.status, reason: j.reason} : null};
     });
     const c = newest("cleanup" satisfies JournalStep);
+    const nextSteps: RestoreRunView["nextSteps"] = run.state === "succeeded" && run.purpose !== "test_restore" ? ["reattach_backups"] : [];
     return RestoreRunView.parse({
         id: run.id, planId: run.planId, planHash: run.planHash, stackId: run.stackId, rpSequence: run.rpSequence, targetAgentName: run.targetAgentName, targetProject: extra.targetProject, purpose: run.purpose, mode: run.mode,
         state: run.state, reason: run.reason, failedStep: run.failedStep, verification: run.verification,
         createdAt: run.createdAt.toISOString(), deadlineAt: run.deadlineAt.toISOString(), finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null, cancelRequested: run.cancelRequestedAt !== null,
         steps, awaiting: extra.awaiting, services: parseServices({services: run.services}) ?? [], overrides: extra.overrides,
         cleanup: c?.status ? {status: c.status, reason: c.reason, attempts: c.attempts ?? 0} : null,
-        nextSteps: run.state === "succeeded" && run.purpose !== "test_restore" ? ["reattach_backups"] : [],
+        nextSteps, adoption: nextSteps.length > 0 ? extra.adoption ?? null : null,
         trigger: run.trigger === "schedule" ? "schedule" : "manual",
         integrity: integrityViewOf(run.integrity),
         settleProbe: settleViewOf(run, run.steps as StepRecord[], journal),
@@ -144,7 +149,8 @@ export async function getRestoreRunView(d: RestoreRunDeps, raw: unknown): Promis
             }
         }
     }
-    return {ok: true, view: toRestoreRunView(run, journal, {awaiting, overrides, targetProject})};
+    const adoption = run.state === "succeeded" && run.purpose !== "test_restore" ? await adoptionViewOf(d.db, d.principal, run, plan) : null;
+    return {ok: true, view: toRestoreRunView(run, journal, {awaiting, overrides, targetProject, adoption})};
 }
 
 /** `{stackId}` / `{planId}`: resource-gated as before. Neither: org-wide (single org, D21), `restore.plan` holders only, filtered by organization in SQL. */

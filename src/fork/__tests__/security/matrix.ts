@@ -102,6 +102,9 @@ export const ACTION_MATRIX: Record<`${string}#${string}`, ActionRow> = {
     "restore-run.action.ts#cleanupRestoreRunAction": row("restore.execute", X, "restore_run", "restoreRun", true, (_w, id) => ({runId: id}), {whileLocked: "refused"}),
     "restore-run.action.ts#getRestoreRunViewAction": row("restore.plan", X, "restore_run", "restoreRun", false, (_w, id) => ({runId: id}), READ("read-only view, writes nothing")),
     "restore-run.action.ts#listRestoreRunsAction": row("restore.plan", X, "stack", "stack", false, (_w, id) => ({stackId: id}), READ("read-only view, writes nothing")),
+    // #148: "Protect this stack again" = a W11 activation of the restored stack: system admin only (stacks.backup.manage on the run and on its old stack)
+    "restore-run.action.ts#previewAdoptionAction": row("stacks.backup.manage", A, "restore_run", "restoreRun", false, (_w, id) => ({runId: id}), READ("preview writes nothing")),
+    "restore-run.action.ts#adoptRestoredStackAction": row("stacks.backup.manage", A, "restore_run", "restoreRun", true, (_w, id) => ({runId: id, secrets: {}})),
     // ---- test restore (W-TR)
     // needs BOTH stacks.backup.manage and restore.execute (service.ts: two gates); a membership-less system admin holds only the first ⇒ only superOwner passes (pinned)
     "test-restore.action.ts#setTestRestoreScheduleAction": row("stacks.backup.manage", ["superOwner"], "stack", "stack", true, (w, id) => ({stackId: id, enabled: false, schedule: DEFAULT_SCHEDULE, targetAgentId: w.ids.agent, restoreRoot: "/srv/restore", staleAfterDays: 7})),

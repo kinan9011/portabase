@@ -7,6 +7,7 @@ import {Label} from "@/components/ui/label";
 import {approveRestorePolicyAction, cancelRestoreRunAction, cleanupRestoreRunAction, getRestoreRunViewAction} from "@/fork/actions/restore-run.action";
 import type {RestoreRunView} from "@/fork/restore-run/view";
 import {DangerousActionConfirm} from "@/fork/ui/dangerous-action-confirm";
+import {AdoptPanel} from "@/fork/ui/recovery/adopt-panel.client";
 import {ReasonButton} from "@/fork/ui/disabled-reason";
 import {SettleBlock} from "@/fork/ui/recovery/settle-block";
 import {PRIMARY_AA} from "@/fork/ui/recovery/style";
@@ -143,6 +144,7 @@ export function RunView({initial, appName, canExecute, canApproveProduction, loc
                     <h2 id="next-h" className="mb-2 text-lg font-semibold">{RECOVERY.run.next}</h2>
                     <ul className="list-disc space-y-1 pl-5 text-sm">{RECOVERY.run.nextItems.map((t) => <li key={t}>{t}</li>)}</ul>
                     <p className="mt-2 text-sm"><Link href="/dashboard/stacks" className="underline underline-offset-4">{RECOVERY.run.protectLink}</Link></p>
+                    {view.nextSteps.includes("reattach_backups") && <AdoptPanel view={view} locked={locked}/>}
                 </section>
             )}
             <p><Link href="/dashboard/recovery" className="text-sm underline underline-offset-4">{RECOVERY.run.openRecovery}</Link></p>
