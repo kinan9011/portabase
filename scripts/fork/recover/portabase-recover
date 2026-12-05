@@ -278,12 +278,21 @@ select_and_verify_manifest() {
 }
 
 # strict schema + allow-list validation of every manifest field the CLI will use (all strings are untrusted)
+# manifest_version 1 or 2, each strict (#139 reader side). v2 adds compose_sha256 / resource_key / original_path: type+length checked only, NOT used yet -
+# they need an allow-list before the first use (placement wave).
 validate_manifest() {
   jq -e '
     def hex64: type=="string" and test("^[0-9a-f]{64}$");
     def uuid: type=="string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
     def src: type=="string" and test("^(bind|manual|compose|volume|db): [A-Za-z0-9._@+=,:/ -]{1,1000}$") and (test("\\.\\.") | not);
-    (keys - ["manifest_version","kid","signed_at","rp","artifacts","inventory"] | length==0) and .manifest_version==1
+    ["manifest_version","kid","signed_at","rp","artifacts","inventory"] as $v1top
+    | ["source_name","engine","archive_kind","dump_format","archive_format_version","encrypted","channel_id","channel_kind","location","generated_id","size_bytes","ciphertext_sha256","plaintext_sha256","plaintext_size","plaintext_hash_source","required","resource_key","original_path"] as $v2art
+    | (if .manifest_version==1 then (keys - $v1top | length==0) and all((.artifacts|if type=="array" then .[] else empty end); type=="object" and (has("resource_key") or has("original_path") | not))
+       elif .manifest_version==2 then ((keys|sort)==(($v1top + ["compose_sha256"])|sort)) and (.compose_sha256==null or (.compose_sha256|hex64))
+         and all((.artifacts|if type=="array" then .[] else empty end); type=="object" and ((keys|sort)==($v2art|sort))
+           and (.resource_key==null or (.resource_key|type=="string" and length>=1 and length<=256))
+           and (.original_path==null or (.original_path|type=="string" and length<=1024)))
+       else false end)
     and (.rp | (.id|uuid) and (.stack_id|uuid) and (.sequence|type=="number" and .>=1 and .==floor) and (.stack_name|type=="string")
         and (.consistency_level|IN("crash_consistent_files","engine_dump","mixed","unknown","stopped")))
     and (.artifacts|type=="array" and length<=2000)

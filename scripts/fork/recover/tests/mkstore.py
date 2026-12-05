@@ -250,6 +250,12 @@ def main():
                        "inventory_hash": "h", "required_artifact_count": len(arts)},
                 "artifacts": arts, "inventory": {"schema_version": 1, "stack": {"compose_project": "pbrtest", "display_name": "pbrtest", "compose_read": "none", "config_files_hint": [f"{label}/compose.yml"]}, "services": [], "mounts": [], "volumes": [], "networks": [], "env_files": [], "external_dependencies": [], "provenance": {}, "warnings": []}}
     if case == "bad-schema": manifest["unexpected_extra_field"] = 1
+    # #139 manifest v2 (reader side). v2 = every v1 field + compose_sha256 (top) + resource_key/original_path (per artifact), all required and nullable.
+    if case in ("v2-ok", "v2-missing-key"):
+        manifest["manifest_version"] = 2; manifest["compose_sha256"] = hashlib.sha256(COMPOSE_OK.encode()).hexdigest()
+        for i, a in enumerate(arts): a["resource_key"] = f"res-{i}"; a["original_path"] = "/srv/pbr app/data" if a["engine"] == "files" else None
+        if case == "v2-missing-key": del arts[-1]["original_path"]
+    if case == "v1-with-v2-key": arts[0]["resource_key"] = "res-0"  # a v1 document must not carry a v2-only key
     mdir = os.path.join(out, "mdir"); os.makedirs(mdir)
     mjson = canon(manifest).encode(); open(os.path.join(mdir, "manifest.json"), "wb").write(mjson)
     sh(["openssl", "dgst", "-sha256", "-sign", signer, "-out", os.path.join(mdir, "manifest.json.sig"), os.path.join(mdir, "manifest.json")])

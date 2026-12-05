@@ -15,6 +15,7 @@ import {MIRROR_AGENT_CODES, RESTORE_REASONS} from "@/fork/restore-tasks/codes";
 import {MirrorHeader} from "@/fork/mirror/payload-schema";
 import {RunnerProbePayload} from "@/fork/runner/payload-schema";
 import {testKeypair} from "@/fork/__tests__/w14-fixtures";
+import {signManifestV2Test, signRaw, v2FromV1} from "@/fork/__tests__/w14c-v2-fixtures";
 
 /**
  * Cross-language vectors of the W17-i restore tasks (plan-W17 i-3) + the W17-ii compose tasks (plan-W17-ii ii-1). The dashboard code signs / builds them; the Rust agent (`src/fork/tests/restore_vectors.json`)
@@ -378,13 +379,79 @@ function buildVectors() {
         runner: {capabilities: ["channel.v1", "noop.v1", "channel-maint.v1", RUNNER_CAPABILITY], cases: runnerCases, payload_cases: runnerPayloadCases()},
         mirror: {root: MIRROR_ROOT, capabilities: ["channel.v1", "noop.v1", "channel-maint.v1", RUNNER_CAPABILITY, MIRROR_CAPABILITY], cases: mirrorRunnerCases, no_mirror_cap_capabilities: ["channel.v1", "noop.v1", "channel-maint.v1", RUNNER_CAPABILITY],
             no_mirror_cap_cases: mirrorNoCapCases, payload_cases: mirrorPayloadCases(), header_cases: mirrorHeaderCases(), agent_codes: [...MIRROR_AGENT_CODES]},
-        cases, stage_world, payload_cases: payloadCases(), manifest_artifacts: [art, db].map((a) => ({source_name: a.sourceName, plaintext_sha256: a.plaintextSha256, plaintext_size: a.plaintextSize, dump_format: a.dumpFormat})), manifests};
+        cases, stage_world, payload_cases: payloadCases(), manifest_artifacts: [art, db].map((a) => ({source_name: a.sourceName, plaintext_sha256: a.plaintextSha256, plaintext_size: a.plaintextSize, dump_format: a.dumpFormat})), manifests, manifests_v2: buildManifestV2Vectors()};
+}
+
+/**
+ * #139 manifest v2 vectors (additive top-level key `manifests_v2`; every other key of the file is untouched). Reader side only: the Rust agent mirrors the
+ * TS reader (versions 1 and 2, each strict). A FRESH TEST-ONLY RSA-2048 key signs them; its private half is discarded, only the public PEM is pinned here.
+ * Signature = RSA PKCS#1 v1.5 + SHA-256 over the canonical JSON bytes, no domain prefix = `openssl dgst -sha256 -sign key.pem manifest.json`.
+ * `expect` uses the same vocabulary as `manifests[]`; every non-ok case is VALIDLY signed (or has a bad signature on purpose), so the verdict is the point under test.
+ * Regenerate only this key: `W17_V2_VECTORS_OUT=<agent>/src/fork/tests/restore_vectors.json pnpm exec vitest run --project unit w17-restore-task-vectors`.
+ */
+function buildManifestV2Vectors() {
+    const key = testKeypair(), other = testKeypair();
+    const base = buildManifest({id: RP, stackId: STACK, stackName: "app", sequence: 7, createdAt: new Date("2026-11-07T10:00:00Z"), finalizedAt: new Date("2026-11-07T10:05:00Z"), consistencyLevel: "mixed", inventoryVersion: 1, inventoryHash: HEX("f"), requiredArtifactCount: 2},
+        [{sourceName: "volume: app_data", engine: "docker-volume", archiveKind: "archive_enc", dumpFormat: null, archiveFormatVersion: 1, encrypted: true, channelId: null, channelKind: "s3", pathOrSnapshotId: "backups/a/vol.tar.gz.enc", generatedId: "g1", sizeBytes: 1200,
+            ciphertextSha256: HEX("c"), plaintextSha256: HEX("d"), plaintextSize: 1000, required: true},
+         {sourceName: "db: ledger", engine: "sqlite", archiveKind: "archive_enc", dumpFormat: null, archiveFormatVersion: 1, encrypted: true, channelId: null, channelKind: "s3", pathOrSnapshotId: "backups/a/db.tar.gz.enc", generatedId: "g2", sizeBytes: 2200,
+            ciphertextSha256: HEX("e"), plaintextSha256: HEX("f"), plaintextSize: 2000, required: true}],
+        null, {kid: key.kid, signedAt: new Date("2026-11-07T10:10:00Z"), verifiedAt: new Date("2026-11-07T10:09:00Z")});
+    const v2 = v2FromV1(base, {composeSha256: HEX("9")});
+    v2.artifacts[0].resource_key = "volume:app_data"; v2.artifacts[0].original_path = null;
+    v2.artifacts[1].resource_key = "sqlite:ledger"; v2.artifacts[1].original_path = "/srv/app/data/ledger.db";
+    const good = signManifestV2Test(v2, key.privateKey);
+    const sha = (j: string) => nodeCrypto.createHash("sha256").update(j).digest("hex") as string;
+    const c = (name: string, json: string, sigB64: string, expect: string) => ({name, json, sig_b64: sigB64, expect, rp_id: RP, stack_id: STACK, sequence: 7, manifest_sha256: sha(json)});
+    const signed = (name: string, mutate: (d: Record<string, any>) => void, expect: string) => {
+        const d = JSON.parse(good.json) as Record<string, any>; mutate(d); const json = canonicalJson(d);
+        return c(name, json, signRaw(json, key.privateKey).toString("base64"), expect);
+    };
+    const nulls = signManifestV2Test(v2FromV1(base, {composeSha256: null, resourceKey: null, originalPath: null}), key.privateKey);
+    const foreign = signManifestV2Test({...v2, kid: other.kid}, other.privateKey);
+    const v1 = signManifest(base, key.privateKey);
+    const cases = [
+        c("v2_valid", good.json, good.sig.toString("base64"), "ok"),
+        c("v2_valid_all_null", nulls.json, nulls.sig.toString("base64"), "ok"),
+        c("v1_still_valid_under_the_v2_pin", v1.json, v1.sig.toString("base64"), "ok"),
+        c("v2_tampered_byte", good.json.replace('"original_path":"/srv/app/data/ledger.db"', '"original_path":"/srv/app/data/ledger.dc"'), good.sig.toString("base64"), "manifest_signature"),
+        c("v2_wrong_kid_not_pinned", foreign.json, foreign.sig.toString("base64"), "manifest_unknown_kid"),
+        signed("v2_missing_compose_sha256", (d) => { delete d.compose_sha256; }, "manifest_invalid"),
+        signed("v2_missing_resource_key", (d) => { delete d.artifacts[0].resource_key; }, "manifest_invalid"),
+        signed("v2_missing_original_path", (d) => { delete d.artifacts[1].original_path; }, "manifest_invalid"),
+        signed("v2_compose_sha256_bad_hex", (d) => { d.compose_sha256 = "G".repeat(64); }, "manifest_invalid"),
+        signed("v2_compose_sha256_uppercase", (d) => { d.compose_sha256 = "A".repeat(64); }, "manifest_invalid"),
+        signed("v2_resource_key_empty", (d) => { d.artifacts[0].resource_key = ""; }, "manifest_invalid"),
+        signed("v2_resource_key_too_long", (d) => { d.artifacts[0].resource_key = "k".repeat(257); }, "manifest_invalid"),
+        signed("v2_original_path_too_long", (d) => { d.artifacts[1].original_path = "p".repeat(1025); }, "manifest_invalid"),
+        signed("v2_wrong_type_original_path", (d) => { d.artifacts[1].original_path = 5; }, "manifest_invalid"),
+        signed("v2_extra_top_level_key", (d) => { d.surprise = 1; }, "manifest_invalid"),
+        signed("v2_extra_artifact_key", (d) => { d.artifacts[0].surprise = 1; }, "manifest_invalid"),
+        signed("v1_with_compose_sha256", (d) => { d.manifest_version = 1; for (const a of d.artifacts) { delete a.resource_key; delete a.original_path; } }, "manifest_invalid"),
+        signed("v1_with_resource_key", (d) => { d.manifest_version = 1; delete d.compose_sha256; for (const a of d.artifacts) delete a.original_path; }, "manifest_invalid"),
+        signed("v1_with_original_path", (d) => { d.manifest_version = 1; delete d.compose_sha256; for (const a of d.artifacts) delete a.resource_key; }, "manifest_invalid"),
+        signed("version_3", (d) => { d.manifest_version = 3; }, "manifest_invalid"),
+        signed("version_0", (d) => { d.manifest_version = 0; }, "manifest_invalid"),
+        signed("version_string_2", (d) => { d.manifest_version = "2"; }, "manifest_invalid"),
+    ];
+    return {
+        note: "TEST-ONLY. Manifest v2 (reader side, #139): v1 + top-level compose_sha256 + per-artifact resource_key/original_path (all required, nullable). Signed by a throw-away RSA-2048 key (private half discarded): RSA PKCS#1 v1.5 + SHA-256 over the canonical JSON bytes (= `openssl dgst -sha256 -sign`). Pin = `pin`. Generated by w17-restore-task-vectors.test.ts (buildManifestV2Vectors).",
+        pin: {kid: key.kid, pem: key.publicKey}, cases,
+    };
 }
 const VECTORS = path.join(process.cwd(), "src/fork/__tests__/fixtures/restore-task-vectors.json");
 
 describe("W17-i cross-language vectors", () => {
     if (process.env.W17_VECTORS_OUT) {
         it("writes fresh vectors (generator mode)", () => { const j = JSON.stringify(buildVectors(), null, 2) + "\n"; writeFileSync(process.env.W17_VECTORS_OUT!, j); writeFileSync(VECTORS, j); });
+    }
+    if (process.env.W17_V2_VECTORS_OUT) {
+        // rewrites ONLY `manifests_v2` (every other key keeps its bytes); also writes the merged file to the agent's copy
+        it("writes fresh manifest v2 vectors (generator mode, additive)", () => {
+            const cur = JSON.parse(readFileSync(VECTORS, "utf8")) as Record<string, unknown>;
+            cur.manifests_v2 = buildManifestV2Vectors();
+            const j = JSON.stringify(cur, null, 2) + "\n"; writeFileSync(VECTORS, j); writeFileSync(process.env.W17_V2_VECTORS_OUT!, j);
+        });
     }
     const load = () => JSON.parse(readFileSync(VECTORS, "utf8")) as ReturnType<typeof buildVectors>;
     it("envelope cases verify under the TS reference verifier (signatures are valid; target rules are agent-side)", () => {
@@ -405,6 +472,23 @@ describe("W17-i cross-language vectors", () => {
             const shaOk = c.manifest_sha256 === nodeCrypto.createHash("sha256").update(c.json).digest("hex");
             expect(r.ok && shaOk, c.name).toBe(c.expect === "ok");
         }
+    });
+    it("#139 manifests_v2: the TS reader accepts exactly the ok cases (v1 and v2); every other case carries its recorded verdict class", () => {
+        const v = load().manifests_v2;
+        expect(v.cases.length).toBeGreaterThanOrEqual(20);
+        const anchors = [{kid: v.pin.kid, publicKeyPem: v.pin.pem}];
+        const CODE: Record<string, string> = {bad_signature: "manifest_signature", unknown_kid: "manifest_unknown_kid", bad_schema: "manifest_invalid", bad_format: "manifest_invalid", not_canonical: "manifest_invalid"};
+        for (const c of v.cases) {
+            const r = verifyManifestBundle({json: c.json, sig: Buffer.from(c.sig_b64, "base64")}, anchors, {stackId: c.stack_id, rpId: c.rp_id, sequence: c.sequence});
+            expect(r.ok ? "ok" : CODE[r.code], c.name).toBe(c.expect);
+            expect(c.manifest_sha256, c.name).toBe(nodeCrypto.createHash("sha256").update(c.json).digest("hex"));
+        }
+        expect(v.cases.filter((c) => c.expect === "ok").map((c) => c.name)).toEqual(["v2_valid", "v2_valid_all_null", "v1_still_valid_under_the_v2_pin"]);
+        // the v2 ok cases really are version 2 (and the v1 control really is version 1)
+        const ver = (n: string) => JSON.parse(v.cases.find((c) => c.name === n)!.json).manifest_version;
+        expect([ver("v2_valid"), ver("v2_valid_all_null"), ver("v1_still_valid_under_the_v2_pin")]).toEqual([2, 2, 1]);
+        // test-only key: the pin differs from the one the other vectors use
+        expect(v.pin.kid).not.toBe(load().pins[0].kid);
     });
     it("stage_world: the manifest verifies and its hashes are the committed stock-agent fixtures", () => {
         const v = load();

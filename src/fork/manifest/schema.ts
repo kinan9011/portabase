@@ -59,3 +59,30 @@ export const ManifestV1 = z.strictObject({
     inventory: StackInventoryV1.nullable(),
 });
 export type ManifestV1 = z.infer<typeof ManifestV1>;
+
+/**
+ * Manifest v2 (#139, reader side only): every v1 field unchanged plus `compose_sha256` (top level) and, per artifact, `resource_key` and
+ * `original_path`. All three keys are REQUIRED and nullable. Both versions stay strict, so a v1 document carrying a v2-only key (or a v2
+ * document missing one) is a `bad_schema`. The WRITER still emits v1 only (`MANIFEST_VERSION`, `buildManifest`, `signManifest`).
+ */
+export const ManifestArtifactV2 = z.strictObject({
+    ...ManifestArtifact.shape,
+    /** stable identity of the backed-up resource (name/id only, never a value) */
+    resource_key: z.string().min(1).max(256).nullable(),
+    /** where the resource lived on the source host; null = not recorded */
+    original_path: z.string().max(1024).nullable(),
+});
+export type ManifestArtifactV2 = z.infer<typeof ManifestArtifactV2>;
+
+export const ManifestV2 = z.strictObject({
+    ...ManifestV1.shape,
+    manifest_version: z.literal(2),
+    /** SHA-256 of the compose file the stack ran with; null = not recorded */
+    compose_sha256: hex64.nullable(),
+    artifacts: z.array(ManifestArtifactV2).max(2000),
+});
+export type ManifestV2 = z.infer<typeof ManifestV2>;
+
+/** Reader: accepts exactly versions 1 and 2 (each strict). 0, 3, "2" … match no branch. */
+export const ManifestAny = z.discriminatedUnion("manifest_version", [ManifestV1, ManifestV2]);
+export type ManifestAny = z.infer<typeof ManifestAny>;

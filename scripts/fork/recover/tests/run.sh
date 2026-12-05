@@ -81,6 +81,17 @@ if t consistency; then
   ! grep -q 'consistency: mixed' "$D/out" && ok "stopped-consistency: not relabelled as mixed/crash" || bad "stopped-consistency: relabelled"
 fi
 
+# ------------------------------------------------------------------ #139 manifest v2 (reader side): the gate accepts versions 1 and 2, each strict
+if t manifest-v2; then
+  new_case manifest-v2-ok v2-ok
+  run plan --deep "${C[@]}"; expect "manifest v2: signature valid, plan --deep verifies every archive (new fields are not used yet)" 0 'all archives verified'
+  for c in v1-with-v2-key v2-missing-key; do
+    new_case "manifest-$c" "$c" || continue
+    run plan "${C[@]}"; expect "manifest v2 gate: $c is refused (exit 3, shape)" 3 'expected shape'
+    run restore --yes --root "$D/restore" "${C[@]}"; expect "manifest v2 gate: restore refuses $c too" 3 'expected shape'
+  done
+fi
+
 # ------------------------------------------------------------------ mutation fixtures: hard stops (exit 3)
 if t mutation; then
   for c in forged-sig:'NOT valid' flipped-manifest:'NOT valid' unknown-kid:'unknown signer' stack-mismatch:'different stack' bad-schema:'expected shape' consistency-future:'expected shape' \
