@@ -179,6 +179,8 @@ export const HEADLINE = {
     started: {text: "Restore finished — the app was started. All its services were running right after start.", tone: "success" as Tone},
     data_only: {text: "Restore finished — the data was restored. The app was not started.", tone: "success" as Tone},
     data_verified: {text: "Test restore finished — the data was read back and checked. The app was not started.", tone: "success" as Tone},
+    /** #149: the probe confirmed it. Says what was looked at (containers) and what was NOT (the data). */
+    verified_by_probe: (seconds: number) => ({text: `Restore finished — the app was started. Containers were up and healthy ${seconds} seconds after start. This does not check the restored data.`, tone: "success" as Tone}),
     succeeded: {text: "Restore finished.", tone: "success" as Tone},
     incomplete: (names: string[]) => ({
         text: `Finished with problems — the data is restored, but some services were not running right after start${names.length ? `: ${names.join(", ")}` : ""}. Some services stop on purpose after a one-time job (for example a database migration); check whether that is expected for these.`,
@@ -194,8 +196,33 @@ export const STATE_CHIP: Record<RestoreRunState, string> = {
 // ---- table T: step labels + status words -----------------------------------------------------------------------------------------------------
 export const STEP_TEXT: Record<RestoreStep | "cleanup", string> = {
     verify_manifest: "Check that the backup is genuine", probe: "Check the machine", stage: "Download the backup", apply: "Put files and volumes back", render: "Prepare the app's settings",
-    restore_db: "Restore the databases", compose_up: "Start the app", check_services: "Check that the app's services are running", integrity: "Check the restored data with its database engine", cleanup: COPY_DECK["run.cleanup"],
+    restore_db: "Restore the databases", compose_up: "Start the app", settle_probe: "Look at the containers again after a short wait", check_services: "Check that the app's services are running", integrity: "Check the restored data with its database engine", cleanup: COPY_DECK["run.cleanup"],
 };
+// ---- #149 "Containers after start" -----------------------------------------------------------------------------------------------------------
+/** Plain words for what the post-start probe saw. Honest by construction: it says "containers", never "tested", "verified" or "data". */
+export const SETTLE = {
+    heading: "Containers after start",
+    pending: "Waiting a short while after start, then looking at the containers.",
+    confirmed: (s: number) => `Containers were up and healthy ${s} seconds after start. This does not check the restored data.`,
+    notConfirmed: (s: number) => `The check could not confirm that every container was running and passing its health check ${s} seconds after start. The restore itself finished.`,
+    noResult: "The container check could not run, so the app is only reported as started. The restore itself finished.",
+    missing: (names: string) => `No container was found for: ${names}`,
+    ignored: (n: number) => `${n} ${n === 1 ? "container" : "containers"} could not be read.`,
+    truncated: "Only the first 64 containers were checked.",
+    emptyList: "No container was reported.",
+    replica: (n: number) => `copy ${n}`,
+    restarts: (n: number) => `restarted ${n} ${n === 1 ? "time" : "times"}`,
+    exitCode: (c: number) => `stopped with exit code ${c}`,
+} as const;
+/** state → word + tone; an unknown value (never expected: the agent result is schema-checked) reads as "Unknown". */
+export const SETTLE_STATE = {
+    running: {label: "Running", tone: "success"}, restarting: {label: "Restarting", tone: "warning"}, paused: {label: "Paused", tone: "warning"}, created: {label: "Created, not started", tone: "warning"},
+    exited: {label: "Stopped", tone: "danger"}, dead: {label: "Dead", tone: "danger"}, removing: {label: "Being removed", tone: "warning"},
+} as const satisfies Record<string, {label: string; tone: Tone}>;
+export const SETTLE_HEALTH = {
+    none: "no health check", starting: "health check still starting", healthy: "health check passing", unhealthy: "health check failing",
+} as const;
+
 export const STEP_STATUS = {
     done: "Done", waiting: "Waiting", inProgress: "In progress", failed: "Failed", notRun: COPY_DECK["step.notRun"],
     waitingMachine: (machine: string) => `Waiting for ${machine} to pick this up`,

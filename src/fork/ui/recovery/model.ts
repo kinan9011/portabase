@@ -1,6 +1,6 @@
 import type {RestorePlanView} from "@/fork/restore/service";
 import type {RestoreRunView} from "@/fork/restore-run/view";
-import {ACTIVE_RESTORE_RUN_STATES, MAX_EXPIRED_REENQUEUES, REASON_RE, restoreConfirmPhrase, type RestoreRunState} from "@/fork/restore-run/vocab";
+import {ACTIVE_RESTORE_RUN_STATES, MAX_EXPIRED_REENQUEUES, REASON_RE, SETTLE_SECONDS, restoreConfirmPhrase, type RestoreRunState} from "@/fork/restore-run/vocab";
 import type {Tone} from "@/fork/ui/tone";
 import {FAILURE_GROUPS, GENERIC_FAILURE_TEXT, HEADLINE, RECOVERY, R_PROD, R_ROLE, STEP_STATUS, STEP_TEXT} from "@/fork/ui/recovery/labels";
 
@@ -73,7 +73,7 @@ export function goState(i: {plan: PlanUi; overrides: {missingRequired: number} |
 }
 
 // ---- run headline / tone ---------------------------------------------------------------------------------------------------------------------
-export type RunUi = Pick<RestoreRunView, "id" | "state" | "reason" | "failedStep" | "verification" | "steps" | "services" | "cleanup" | "cancelRequested" | "createdAt" | "finishedAt" | "deadlineAt" | "targetAgentName">;
+export type RunUi = Pick<RestoreRunView, "id" | "state" | "reason" | "failedStep" | "verification" | "steps" | "services" | "cleanup" | "cancelRequested" | "createdAt" | "finishedAt" | "deadlineAt" | "targetAgentName"> & Partial<Pick<RestoreRunView, "settleProbe">>;
 
 /** `succeeded` is the ONLY success tone: incomplete / failed / cancelled / awaiting never are. */
 export function toneOf(state: string): Tone {
@@ -99,7 +99,8 @@ export function runHeadline(v: RunUi): {text: string; tone: Tone} {
     switch (v.state as RestoreRunState) {
         case "running": return HEADLINE.running;
         case "awaiting_approval": return HEADLINE.awaiting_approval;
-        case "succeeded": return v.verification === "started" ? HEADLINE.started : v.verification === "data_only" ? HEADLINE.data_only : v.verification === "data_verified" ? HEADLINE.data_verified : HEADLINE.succeeded;
+        case "succeeded": return v.verification === "started" ? HEADLINE.started : v.verification === "data_only" ? HEADLINE.data_only : v.verification === "data_verified" ? HEADLINE.data_verified
+            : v.verification === "verified_by_probe" ? HEADLINE.verified_by_probe(v.settleProbe?.settleSeconds ?? SETTLE_SECONDS) : HEADLINE.succeeded;
         case "incomplete": return HEADLINE.incomplete(v.services.filter((s) => s.state !== "running").map((s) => s.service));
         case "failed": {
             const f = failureSentence(v.reason, machine);

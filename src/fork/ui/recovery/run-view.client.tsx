@@ -8,6 +8,7 @@ import {approveRestorePolicyAction, cancelRestoreRunAction, cleanupRestoreRunAct
 import type {RestoreRunView} from "@/fork/restore-run/view";
 import {DangerousActionConfirm} from "@/fork/ui/dangerous-action-confirm";
 import {ReasonButton} from "@/fork/ui/disabled-reason";
+import {SettleBlock} from "@/fork/ui/recovery/settle-block";
 import {PRIMARY_AA} from "@/fork/ui/recovery/style";
 import {SERVICE_STATE_LABELS} from "@/fork/ui/labels";
 import {integrityLines} from "@/fork/ui/stacks/test-restore/labels";
@@ -115,6 +116,8 @@ export function RunView({initial, appName, canExecute, canApproveProduction, loc
                     </ul>
                 </section>
             )}
+
+            {view.settleProbe && <SettleBlock probe={view.settleProbe}/>}
 
             {view.purpose === "test_restore" && (view.integrity != null || view.state === "succeeded") && (
                 <section aria-labelledby="int-h" data-testid="run-integrity">

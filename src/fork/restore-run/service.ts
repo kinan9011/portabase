@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import {and, eq, inArray} from "drizzle-orm";
 import {z} from "zod";
 import {ForkForbiddenError, ForkNotFoundError} from "@/fork/acl";
-import {TASK_REQUIRES} from "@/fork/agent-channel/vocab";
+import {SETTLE_PROBE_CAPABILITY, TASK_REQUIRES, capabilitiesStale} from "@/fork/agent-channel/vocab";
 import {buildOverridesView} from "@/fork/config/service";
 import {recordAudit} from "@/fork/audit";
 import {forkAgentEnrollment} from "@/fork/db/schema/agent-channel";
@@ -110,10 +110,12 @@ export async function startRestoreRun(d: RestoreRunDeps, raw: unknown, o: {trigg
     const ovView = buildOverridesView(plan, ov);
     if (ovView.applicable && ovView.missingRequired > 0 && !acceptMissingInputs) return refuse("inputs_missing", g.organizationId, {missing: ovView.missingRequired});
 
-    const steps = deriveSteps(plan);
+    const [e] = await d.db.select().from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, plan.target.agent_id));
+    // #149: the probe step exists only for an agent that reports the capability NOW (fresh report); decided once, so the run never changes shape midway and an older agent gets today's exact steps
+    const settleProbe = !!e && !e.revokedAt && e.capabilities.includes(SETTLE_PROBE_CAPABILITY) && !capabilitiesStale(e.capabilitiesSeenAt, now);
+    const steps = deriveSteps(plan, {settleProbe});
     const needed = new Set<string>();
     for (const s of steps) if (s in STEP_TASK_TYPE) for (const c of TASK_REQUIRES[STEP_TASK_TYPE[s as JournalStep]]) needed.add(c);
-    const [e] = await d.db.select().from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, plan.target.agent_id));
     if (!e || e.revokedAt) return refuse("not_enrolled", g.organizationId);
     if (!e.enabled) return refuse("agent_disabled", g.organizationId);
     if (![...needed].every((c) => e.capabilities.includes(c))) return refuse("capability_missing", g.organizationId);

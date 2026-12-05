@@ -5,6 +5,7 @@ import {forkAgentTask} from "@/fork/db/schema/agent-channel";
 import {forkRestoreOverride} from "@/fork/db/schema/restore-override";
 import {forkRestoreRun, forkRestoreRunTask} from "@/fork/db/schema/restore-run";
 import {confirmationPhrase, groupOverrides} from "@/fork/policy/approval";
+import {settleProbeOf} from "@/fork/restore-tasks/payload-schema";
 import {actorIn, forkCan, ForkForbiddenError, ForkNotFoundError} from "@/fork/acl";
 import {soleOrganization} from "@/fork/arcane/connection-service";
 import {assertForkResource} from "@/fork/resource-scope";
@@ -14,7 +15,7 @@ import {loadPlanRow} from "@/fork/restore/service";
 import type {StepRecord} from "@/fork/runs/engine";
 import type {RestoreRunDeps} from "./deps";
 import {IntegrityView, integrityViewOf, parseServices} from "./derive";
-import {REASON_RE, STEP_TASK_TYPE, type JournalStep} from "./vocab";
+import {REASON_RE, SETTLE_SECONDS, STEP_TASK_TYPE, type JournalStep} from "./vocab";
 
 /**
  * Read model for the wizard (W18b). A strict allow-list: ids, hash, codes, states, timestamps, service NAMES + their running/exited state.
@@ -25,6 +26,18 @@ const iso = z.string();
 const StepView = z.strictObject({
     name: z.string(), status: z.string(), startedAt: iso.nullable(), finishedAt: iso.nullable(), code: z.string().nullable(), attempts: z.number(),
     task: z.strictObject({status: z.string(), reason: z.string().nullable()}).nullable(),
+});
+/**
+ * #149: what the post-start probe found, for the "Containers after start" block. `null` = the run has no probe step (older agent) or never reached it. Service names were re-validated by the
+ * result schema (≤ 128 characters of `[A-Za-z0-9_.-]`): never markup, control or bidi characters. `status` is `confirmed` exactly when `verification` is `verified_by_probe`.
+ */
+const SettleView = z.strictObject({
+    status: z.enum(["pending", "confirmed", "not_confirmed"]),
+    settleSeconds: z.number(),
+    services: z.array(z.strictObject({service: z.string(), replica: z.number(), state: z.string(), health: z.string(), restartCount: z.number(), exitCode: z.number().nullable()})).max(64),
+    missing: z.array(z.string()).max(64), ignored: z.number(), truncated: z.boolean(),
+    /** the closed agent code when the probe task itself failed (else `null`); `hasResult` tells "unhealthy findings" from "no result at all" */
+    reason: z.string().nullable(), hasResult: z.boolean(),
 });
 export const RestoreRunView = z.strictObject({
     id: z.string(), planId: z.string(), planHash: z.string(), stackId: z.string(), rpSequence: z.number(), targetAgentName: z.string(), targetProject: z.string().nullable(), purpose: z.string(), mode: z.string(),
@@ -40,6 +53,7 @@ export const RestoreRunView = z.strictObject({
     trigger: z.enum(["manual", "schedule"]),
     integrity: IntegrityView.nullable(),
     wipe: z.strictObject({state: z.string(), reason: z.string().nullable(), finishedAt: iso.nullable()}).nullable(),
+    settleProbe: SettleView.nullable(),
 });
 export type RestoreRunView = z.infer<typeof RestoreRunView>;
 
@@ -50,7 +64,7 @@ export const RestoreRunSummary = z.strictObject({
 export type RestoreRunSummary = z.infer<typeof RestoreRunSummary>;
 
 export type RunRow = typeof forkRestoreRun.$inferSelect;
-export type JournalView = {step: string; attempt: number; status: string | null; reason: string | null; attempts: number | null};
+export type JournalView = {step: string; attempt: number; status: string | null; reason: string | null; attempts: number | null; /** #149: validated probe result of a SUCCEEDED `settle_probe` task only */ probe?: ReturnType<typeof settleProbeOf>};
 
 const reasonOf = (result: unknown): string | null => {
     const r = (result as {reason?: unknown} | null)?.reason;
@@ -60,7 +74,21 @@ const reasonOf = (result: unknown): string | null => {
 export async function journalOfRun(db: RestoreRunDeps["db"], runId: string): Promise<JournalView[]> {
     const rows = await db.select({j: forkRestoreRunTask, t: {status: forkAgentTask.status, attempts: forkAgentTask.attempts, result: forkAgentTask.result}})
         .from(forkRestoreRunTask).leftJoin(forkAgentTask, eq(forkAgentTask.id, forkRestoreRunTask.taskId)).where(eq(forkRestoreRunTask.runId, runId)).orderBy(desc(forkRestoreRunTask.attempt));
-    return rows.map((r) => ({step: r.j.step, attempt: r.j.attempt, status: r.t?.status ?? null, reason: r.t?.status && (r.t.status === "failed" || r.t.status === "rejected") ? reasonOf(r.t.result) : null, attempts: r.t?.attempts ?? null}));
+    return rows.map((r) => ({step: r.j.step, attempt: r.j.attempt, status: r.t?.status ?? null, reason: r.t?.status && (r.t.status === "failed" || r.t.status === "rejected") ? reasonOf(r.t.result) : null, attempts: r.t?.attempts ?? null,
+        ...(r.j.step === "settle_probe" && r.t?.status === "succeeded" ? {probe: settleProbeOf(r.t.result)} : {})}));
+}
+
+function settleViewOf(run: RunRow, steps: readonly StepRecord[], journal: readonly JournalView[]): z.infer<typeof SettleView> | null {
+    const step = steps.find((s) => s.name === "settle_probe");
+    if (!step) return null;
+    const active = run.state === "running" || run.state === "awaiting_approval";
+    if (step.status !== "done" && run.state !== "succeeded") return active ? {status: "pending", settleSeconds: SETTLE_SECONDS, services: [], missing: [], ignored: 0, truncated: false, reason: null, hasResult: false} : null;
+    const last = journal.find((j) => j.step === "settle_probe") ?? null; // newest attempt first
+    const p = last?.probe ?? null;
+    const status = run.verification === "verified_by_probe" ? "confirmed" : "not_confirmed";
+    return {status, settleSeconds: p?.settle_seconds ?? SETTLE_SECONDS, hasResult: p !== null, reason: p ? null : last?.reason ?? null,
+        services: p ? p.services.map((s) => ({service: s.service, replica: s.replica, state: s.state, health: s.health, restartCount: s.restart_count, exitCode: s.exit_code})) : [],
+        missing: p?.missing ?? [], ignored: p?.ignored ?? 0, truncated: p?.truncated ?? false};
 }
 
 export function toRestoreRunView(run: RunRow, journal: readonly JournalView[], extra: {awaiting: RestoreRunView["awaiting"]; overrides: RestoreRunView["overrides"]; targetProject: string | null}): RestoreRunView {
@@ -79,6 +107,7 @@ export function toRestoreRunView(run: RunRow, journal: readonly JournalView[], e
         nextSteps: run.state === "succeeded" && run.purpose !== "test_restore" ? ["reattach_backups"] : [],
         trigger: run.trigger === "schedule" ? "schedule" : "manual",
         integrity: integrityViewOf(run.integrity),
+        settleProbe: settleViewOf(run, run.steps as StepRecord[], journal),
         wipe: run.wipeState ? {state: run.wipeState, reason: run.wipeReason, finishedAt: run.wipeFinishedAt ? run.wipeFinishedAt.toISOString() : null} : null,
     });
 }

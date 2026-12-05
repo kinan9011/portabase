@@ -13,6 +13,12 @@ const rel = (f: string) => path.relative(ROOT, f);
 
 const FORBIDDEN = /\bmode\b|new_stack|existing_stack|\bselective\b|orchestrat|\blease\b|payload|\brender|compose_up|plan hash|restore_id|restore-tested|start-tested|\bhealthy\b|\btested\b/i;
 
+/**
+ * #149: the ONE sentence allowed to say "healthy": the post-start probe's confirmation. It names what was looked at (containers) and what was not (the restored data).
+ * Anchored on both ends: any other text that says "healthy" still fails the guard below.
+ */
+const PROBE_CONFIRMATION = /^(Restore finished — the app was started\. )?Containers were up and healthy .{1,40} seconds after start\. This does not check the restored data\.$/;
+
 /** Every string a user can read from the labels module (functions are called with sample arguments; code lists are skipped: they are not display text). */
 function texts(x: unknown, out: string[] = [], depth = 0): string[] {
     if (depth > 8) return out;
@@ -32,7 +38,7 @@ describe("W18b static guards", () => {
     it("1. copy honesty: no internal vocabulary or 'tested/healthy' claim in any label, and none in the JSX text / string literals of the scope", () => {
         const all = texts({...labels, VOCABULARIES: undefined, FAILURE_GROUPS: labels.FAILURE_GROUPS.map((g) => ({text: g.text}))});
         expect(all.length).toBeGreaterThan(300);
-        for (const t of all) expect(t, t).not.toMatch(FORBIDDEN);
+        for (const t of all) if (!PROBE_CONFIRMATION.test(t)) expect(t, t).not.toMatch(FORBIDDEN);
         const bad: string[] = [];
         for (const f of SCOPE.filter((x) => x.endsWith(".tsx"))) {
             const code = src(f);

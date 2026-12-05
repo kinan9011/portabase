@@ -85,3 +85,54 @@ export const DbPayload = RestoreHeader.extend({
 export const UpPayload = RestoreHeader.extend({
     manifest_sha256: hex64, compose: ComposeRef, compose_sha256: hex64, approval: z.unknown().nullable(), volumes: z.array(volumeName).max(100),
 });
+
+/**
+ * #149 (D8): `restore_settle_probe` = the standard restore header + a strict body (the agent's Rust mirror is `deny_unknown_fields`). Read-only on the agent: it waits, lists and inspects.
+ * `settle_seconds` defaults to 30 on the agent; `expected_services` = at most 64 DISTINCT names.
+ */
+export const SETTLE_MAX_SECONDS = 120;
+export const SETTLE_MAX_NAMES = 64;
+const settleName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
+const distinct = (a: readonly string[]) => new Set(a).size === a.length;
+export const SettleProbePayload = RestoreHeader.extend({
+    settle_seconds: z.number().int().min(0).max(SETTLE_MAX_SECONDS).optional(),
+    expected_services: z.array(settleName).max(SETTLE_MAX_NAMES).refine(distinct, "duplicate service").optional(),
+});
+/** The agent's result of a SUCCEEDED probe: a closed shape (no id, name, image, label, env, mount, command or log). Every key is required. */
+const smallInt = (max: number) => z.number().int().min(0).max(max);
+export const SettleProbeResult = z.strictObject({
+    project,
+    settle_seconds: smallInt(SETTLE_MAX_SECONDS),
+    services: z.array(z.strictObject({
+        service: settleName, replica: smallInt(999),
+        state: z.enum(["running", "restarting", "paused", "created", "exited", "dead", "removing"]),
+        health: z.enum(["none", "starting", "healthy", "unhealthy"]),
+        restart_count: smallInt(1_000_000), exit_code: z.number().int().nullable(),
+    })).max(SETTLE_MAX_NAMES),
+    missing: z.array(settleName).max(SETTLE_MAX_NAMES).refine(distinct, "duplicate service"),
+    ignored: smallInt(1_000_000), truncated: z.boolean(), all_up: z.boolean(),
+});
+export type SettleProbeResult = z.infer<typeof SettleProbeResult>;
+
+// Pure helpers over the result (no Date / env / DB / crypto); they live here, next to the schema, because `restore-run/` is a pinned file list and `derive.ts` a pinned import list.
+/** #149: the validated result of a SUCCEEDED `restore_settle_probe` (closed shape), or `null` when it is malformed. */
+export const settleProbeOf = (result: unknown): SettleProbeResult | null => {
+    const r = SettleProbeResult.safeParse(result);
+    return r.success ? r.data : null;
+};
+
+/**
+ * #149: does this probe result confirm that every container was up? The agent's own `all_up` is never trusted alone: the dashboard repeats the rule. True only when the result is well formed,
+ * names THIS restore's project, nothing is missing / ignored / truncated, at least one container was seen, every container is `running` with health `none` or `healthy`, and every service the
+ * render expected (when the caller knows them) is among them. NEVER evidence about the restored data.
+ */
+export function settleAllUp(result: unknown, project: string, expected: readonly string[] | null): boolean {
+    const r = settleProbeOf(result);
+    if (!r || !r.all_up || r.project !== project || r.missing.length > 0 || r.ignored > 0 || r.truncated || r.services.length === 0) return false;
+    if (!r.services.every((s) => s.state === "running" && (s.health === "none" || s.health === "healthy"))) return false;
+    if (expected && expected.length > 0 && expected.length <= SETTLE_MAX_NAMES) {
+        const seen = new Set(r.services.map((s) => s.service));
+        if (!expected.every((n) => seen.has(n))) return false;
+    }
+    return true;
+}

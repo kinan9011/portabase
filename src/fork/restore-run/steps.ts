@@ -13,13 +13,14 @@ import {RULES_SHA256} from "@/fork/policy/rules";
 import {done, fail, wait, type Handlers, type StepOutcome} from "@/fork/runs/engine";
 import {engineCheckCount, volumeScanCount, workspaceOf} from "@/fork/restore-tasks/build";
 import {enqueueRestoreTask, resolveManifest, type RestoreTaskDeps} from "@/fork/restore-tasks/enqueue";
+import {SETTLE_MAX_NAMES, settleAllUp} from "@/fork/restore-tasks/payload-schema";
 import {latestRender, renderVerdict} from "@/fork/restore-tasks/render";
 import type {PlanRow} from "@/fork/restore/service";
 import type {RestorePlanV1} from "@/fork/restore/schema";
-import {checkDb, checkProbe, checkServices, checkStage, checkVerify, failedIntegrity, integrityViewOf, parseServices, summarizeIntegrity, volumeFailureOf, volumeScanOf, type Check} from "./derive";
+import {checkDb, checkProbe, checkServices, checkStage, checkVerify, expectedServices, failedIntegrity, integrityViewOf, parseServices, summarizeIntegrity, volumeFailureOf, volumeScanOf, type Check} from "./derive";
 import type {RestoreRunDeps} from "./deps";
 import {defaultManifestFetch, type ManifestBundle} from "./manifest";
-import {MAX_EXPIRED_REENQUEUES, REASON_RE, STEP_TASK_TYPE, TRANSIENT_REFUSALS, type JournalStep, type RestoreStep} from "./vocab";
+import {MAX_EXPIRED_REENQUEUES, REASON_RE, SETTLE_SECONDS, STEP_TASK_TYPE, TRANSIENT_REFUSALS, type JournalStep, type RestoreStep} from "./vocab";
 
 /**
  * Step handlers of the W18a orchestrator on the W12 engine. A handler is IDEMPOTENT: it derives "what to do" from the step journal
@@ -184,6 +185,27 @@ async function renderGate(ctx: RunCtx, last: JournalRow): Promise<StepOutcome> {
     return wait();
 }
 
+/**
+ * #149: the services the render promised, sent to the probe as `expected_services` (so a service that never came up is reported `missing`). Only when the list is usable
+ * (1..64 distinct names that the agent's name rule accepts): otherwise none are sent and none are required, so a odd compose never turns into a refused probe.
+ */
+export async function settleExpected(d: Pick<RestoreRunDeps, "db">, runId: string, plan: RestorePlanV1): Promise<string[] | null> {
+    const row = await latestRender(d.db, {restoreId: runId, agentId: plan.target.agent_id});
+    const names = row ? expectedServices(row.policyView) : null;
+    return names && names.length > 0 && names.length <= SETTLE_MAX_NAMES && new Set(names).size === names.length && names.every((n) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(n)) ? names : null;
+}
+
+/**
+ * #149: `verified_by_probe` ONLY when the newest probe task SUCCEEDED and its result confirms every container (`settleAllUp`). Anything else (no step, no task, failed / expired /
+ * cancelled task, malformed or unhealthy result) is `started`. Derived from the journal, so a crash between the step finishing and the finalize cannot lose or invent it.
+ */
+export async function settleVerification(d: Pick<RestoreRunDeps, "db">, run: {id: string}, plan: RestorePlanV1, steps: readonly {name: string; status: string}[]): Promise<"verified_by_probe" | "started"> {
+    if (!steps.some((s) => s.name === "settle_probe" && s.status === "done")) return "started";
+    const last = (await journalRows(d.db, run.id, "settle_probe"))[0];
+    if (!last?.task || last.task.status !== "succeeded") return "started";
+    return settleAllUp(last.task.result, plan.target.project, await settleExpected(d, run.id, plan)) ? "verified_by_probe" : "started";
+}
+
 export function handlers(ctx: RunCtx): Handlers<RestoreStep, RunCtx> {
     const {run, plan} = ctx;
     const header = {planId: run.planId, planHash: run.planHash, restoreId: run.id};
@@ -266,6 +288,16 @@ export function handlers(ctx: RunCtx): Handlers<RestoreStep, RunCtx> {
                     c.run = {...c.run, integrity};
                 },
             });
+        },
+        // #149 (D8): a READ-ONLY look at the containers after a settle window. It can only upgrade `started`: EVERY way it can go wrong (refused enqueue, agent failure, expiry, cancelled or
+        // missing task, malformed result) ends the step `done`; the restore itself already succeeded and the view says the probe could not confirm. Only a transient refusal still waits.
+        settle_probe: async (c) => {
+            const expected = await settleExpected(c.d, c.run.id, c.plan);
+            const out = await taskStep(c, {
+                step: "settle_probe", manifest: false,
+                input: () => ({type: STEP_TASK_TYPE.settle_probe, ...header, settleSeconds: SETTLE_SECONDS, ...(expected ? {expectedServices: expected} : {})}),
+            });
+            return out.kind === "fail" ? done() : out;
         },
         check_services: async (c) => {
             const row = await latestRender(c.d.db, {restoreId: c.run.id, agentId: c.plan.target.agent_id});

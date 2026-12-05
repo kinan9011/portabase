@@ -11,7 +11,7 @@ import {loadPlanRow} from "@/fork/restore/service";
 import {advanceSteps, failRemaining, type StepRecord} from "@/fork/runs/engine";
 import {needsCompose} from "./derive";
 import {nowOf, ownerOf, principalOfUser, type RestoreRunDeps} from "./deps";
-import {ACTIVE, handlers, type RunCtx, type RunRow} from "./steps";
+import {ACTIVE, handlers, settleVerification, type RunCtx, type RunRow} from "./steps";
 import {REASON_RE, type RestoreStep, type RestoreRunState} from "./vocab";
 
 /**
@@ -66,6 +66,13 @@ async function tickLocked(d: RestoreRunDeps, runId: string, now: Date): Promise<
     // 2. deadline
     if (now.getTime() > run.deadlineAt.getTime()) {
         await cancelOrWait(d, run, now);
+        // #149: the only step left is the read-only probe: the restore ITSELF succeeded, so the run ends succeeded with verification `started` (the probe step is closed, not failed)
+        const open = steps.find((s) => s.status !== "done");
+        const loadedPlan = open?.name === "settle_probe" ? await loadPlanRow(d, run.planId, run.planHash) : null;
+        if (open && loadedPlan?.ok) {
+            await finalize(d, run, "succeeded", {verification: "started", steps: steps.map((s) => (s === open ? {...s, status: "done" as const, finishedAt: now.toISOString()} : s))});
+            return "done";
+        }
         await finalize(d, run, "failed", {reason: "run_timeout", failedStep: firstOpen(steps), steps: failRemaining(steps, "run_timeout", now)});
         return "failed";
     }
@@ -89,7 +96,7 @@ async function tickLocked(d: RestoreRunDeps, runId: string, now: Date): Promise<
     });
     if (r.state === "running") return "advanced";
     if (r.state === "done") {
-        await finalize(d, ctx.run, "succeeded", {verification: needsCompose(loaded.plan) ? "started" : ctx.run.purpose === "test_restore" ? "data_verified" : "data_only", steps: r.steps});
+        await finalize(d, ctx.run, "succeeded", {verification: needsCompose(loaded.plan) ? await settleVerification(d, ctx.run, loaded.plan, r.steps) : ctx.run.purpose === "test_restore" ? "data_verified" : "data_only", steps: r.steps});
         return "done";
     }
     const code = safeReason(r.code ?? "internal_error");

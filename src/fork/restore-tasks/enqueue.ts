@@ -28,7 +28,8 @@ import {artifactDownloadUrl} from "@/fork/upstream/storage-read";
 import {canonicalJson} from "@/fork/canonical";
 import {checkPolicyApproval} from "@/fork/policy/approval";
 import {checkRawCompose} from "@/fork/policy/raw";
-import {BuildError, artifactIndexes, buildApplyPayload, buildCleanupPayload, buildComposeRef, buildDbPayload, buildProbePayload, buildRenderPayload, buildStagePayload, buildUpPayload, buildVerifyPayload, workspaceOf, type BuildInput} from "./build";
+import {BuildError, artifactIndexes, buildApplyPayload, buildCleanupPayload, buildComposeRef, buildDbPayload, buildProbePayload, buildRenderPayload, buildSettlePayload, buildStagePayload, buildUpPayload, buildVerifyPayload, workspaceOf, type BuildInput} from "./build";
+import {SETTLE_MAX_NAMES, SETTLE_MAX_SECONDS} from "./payload-schema";
 import {latestRender, renderVerdict} from "./render";
 
 /**
@@ -70,6 +71,8 @@ const RestoreEnqueueInput = z.discriminatedUnion("type", [
     z.strictObject({type: z.literal("restore_verify"), ...Plan, manifest: Manifest, volumeScan: z.boolean().optional()}), // W-TR (ADR-007 A16); D6 (#164): `volumeScan` = scan the volume archives (the caller checked the capability, enqueue checks it again)
     z.strictObject({type: z.literal("compose_render"), ...Plan, manifest: Manifest, overrides: Overrides}),
     z.strictObject({type: z.enum(["restore_db", "compose_up"]), ...Plan, manifest: Manifest, approval: z.unknown().nullable(), overrides: Overrides}),
+    // #149 (D8): read-only settle probe after compose_up; needs no manifest. The service name grammar is re-checked by the payload schema.
+    z.strictObject({type: z.literal("restore_settle_probe"), ...Plan, settleSeconds: z.number().int().min(0).max(SETTLE_MAX_SECONDS), expectedServices: z.array(z.string().max(128)).max(SETTLE_MAX_NAMES).optional()}),
     z.strictObject({type: z.literal("restore_cleanup"), ...Plan, cleanup: z.strictObject({workspace: z.boolean(), volumes: z.boolean(), networks: z.boolean(), containers: z.boolean()})}),
 ]);
 
@@ -124,7 +127,8 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
         plaintext = Buffer.from(JSON.stringify(buildProbePayload(input.workspace)), "utf8");
     } else {
         restoreId = input.restoreId;
-        const loaded = input.type === "restore_cleanup" ? await loadPlanRow(d, input.planId, input.planHash) : await loadFreshPlan(d, input.planId, input.planHash);
+        // the cleanup and the read-only settle probe run AFTER the mutating steps: an aged-out plan must not block them (the run deadline already ends at the plan's expiry)
+        const loaded = input.type === "restore_cleanup" || input.type === "restore_settle_probe" ? await loadPlanRow(d, input.planId, input.planHash) : await loadFreshPlan(d, input.planId, input.planHash);
         if (!loaded.ok) return deny(loaded.code === "forbidden" ? "forbidden" : (loaded.code as RestoreRefusalCode), {planHash: input.planHash});
         const {row, plan} = loaded;
         targetAgentId = plan.target.agent_id;
@@ -193,6 +197,9 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
                     plaintext = Buffer.from(JSON.stringify(buildStagePayload(withIndex, {manifest: {jsonB64: Buffer.from(input.manifest.json, "utf8").toString("base64"), sigB64: input.manifest.sigB64, sha256: rm.sha256}, urls})), "utf8");
                     extra = {artifacts: urls.size};
                 }
+            } else if (input.type === "restore_settle_probe") {
+                plaintext = Buffer.from(JSON.stringify(buildSettlePayload(bi, {settleSeconds: input.settleSeconds, expectedServices: input.expectedServices})), "utf8");
+                extra = {settleSeconds: input.settleSeconds, expected: input.expectedServices?.length ?? 0}; // counts only: never a service name in the audit
             } else {
                 if (input.type !== "restore_cleanup") throw new BuildError("invalid_input");
                 plaintext = Buffer.from(JSON.stringify(buildCleanupPayload(bi, input.cleanup)), "utf8");

@@ -6,7 +6,7 @@ import {describe, expect, it} from "vitest";
 import {verifyEnvelope, type Envelope} from "@/fork/agent-channel/envelope";
 import {encryptPayload, payloadSha256} from "@/fork/agent-channel/payload";
 import {validatePayload} from "@/fork/agent-channel/tasks";
-import {COMPOSE_TASK_TYPES, MIRROR_CAPABILITY, MIRROR_TASK_TYPES, QUIESCE_TASK_TYPES, RESTORE_TASK_TYPES, RUNNER_CAPABILITY, RUNNER_TASK_TYPES, SIGN_DOMAIN, TEST_RESTORE_TASK_TYPES, TASK_REQUIRES, TARGETED_TASK_TYPES} from "@/fork/agent-channel/vocab";
+import {COMPOSE_TASK_TYPES, MIRROR_CAPABILITY, MIRROR_TASK_TYPES, QUIESCE_TASK_TYPES, RESTORE_TASK_TYPES, RUNNER_CAPABILITY, RUNNER_TASK_TYPES, SETTLE_PROBE_CAPABILITY, SETTLE_TASK_TYPES, SIGN_DOMAIN, TEST_RESTORE_TASK_TYPES, TASK_REQUIRES, TARGETED_TASK_TYPES} from "@/fork/agent-channel/vocab";
 import {canonicalJson} from "@/fork/canonical";
 import {buildManifest} from "@/fork/manifest/build";
 import {signManifest} from "@/fork/manifest/sign";
@@ -51,6 +51,8 @@ const samples = {
     compose_up: {...header(), manifest_sha256: HEX("b"), compose: composeRef(), compose_sha256: HEX("c"), approval: null, volumes: ["app_appdata"]},
     // W-TR (ADR-007 A16): engine integrity checks of a data-only TEST restore
     restore_verify: {...header({purpose: "test_restore", mode: "new_stack"}), manifest_sha256: HEX("b"), checks: [{index: 0, engine: "sqlite"}, {index: 1, engine: "postgresql"}]},
+    // #149 (D8): read-only settle probe after compose_up. `settle_seconds: 0` so the agent's payload test never waits.
+    restore_settle_probe: {...header(), settle_seconds: 0, expected_services: ["web", "db"]},
     // W21 (ADR-008): runner isolation probe
     // W22a (plan-W22a §3.3): the nine mirror tasks (a runner executes them; workspace = <mirror root>/<project>)
     mirror_probe: {v: 1, workspace: MIRROR_WS},
@@ -67,7 +69,7 @@ const samples = {
     mirror_route: {...mheader(), action: "switch", mirror_id: "88888888-8888-4888-8888-888888888888", route_port: 41500, service: "web", target: 80, http_path: "/"},
     runner_probe: {v: 1, probe_id: "99999999-9999-4999-8999-999999999999", targets_sha256: HEX("d"), timeout_ms: 1500, targets: [{id: "t01", kind: "tcp", host: "10.20.30.40", port: 25}, {id: "t02", kind: "dns_tcp", host: "10.20.30.53", port: 53}, {id: "t03", kind: "dns_name", host: "example.com"}]},
 } as const;
-const ALL_TYPES = [...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES] as const;
+const ALL_TYPES = [...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES] as const;
 
 type PCase = {type: string; name: string; payload: unknown; schema_valid: boolean; agent: string};
 function payloadCases(): PCase[] {
@@ -124,6 +126,19 @@ function payloadCases(): PCase[] {
     bad("restore_verify", "verify_purpose_restore", {...s.restore_verify, purpose: "restore", mode: "selective"}, true, "mode_unsupported");
     bad("restore_verify", "verify_duplicate_index", {...s.restore_verify, checks: [{index: 0, engine: "sqlite"}, {index: 0, engine: "postgresql"}]}, true, "payload_invalid");
     bad("compose_up", "up_missing_approval_key", (({approval: _m, ...rest}) => rest)(s.compose_up));
+    // ---- #149 restore_settle_probe: strict body (settle_seconds 0..=120 integer, expected_services <= 64 DISTINCT names) on the standard 12-key header ----
+    bad("restore_settle_probe", "settle_unknown_key", {...s.restore_settle_probe, extra: 1});
+    bad("restore_settle_probe", "settle_seconds_121", {...s.restore_settle_probe, settle_seconds: 121});
+    bad("restore_settle_probe", "settle_seconds_negative", {...s.restore_settle_probe, settle_seconds: -1});
+    bad("restore_settle_probe", "settle_seconds_float", {...s.restore_settle_probe, settle_seconds: 1.5});
+    bad("restore_settle_probe", "settle_seconds_string", {...s.restore_settle_probe, settle_seconds: "5"});
+    bad("restore_settle_probe", "settle_expected_65_names", {...s.restore_settle_probe, expected_services: Array.from({length: 65}, (_, i) => `s${i}`)});
+    bad("restore_settle_probe", "settle_expected_duplicate", {...s.restore_settle_probe, expected_services: ["web", "web"]});
+    bad("restore_settle_probe", "settle_expected_space", {...s.restore_settle_probe, expected_services: ["a b"]});
+    bad("restore_settle_probe", "settle_expected_leading_dash", {...s.restore_settle_probe, expected_services: ["-x"]});
+    bad("restore_settle_probe", "settle_expected_not_array", {...s.restore_settle_probe, expected_services: "web"});
+    bad("restore_settle_probe", "settle_missing_header_field", (({restore_id: _r, ...rest}) => rest)(s.restore_settle_probe));
+    bad("restore_settle_probe", "settle_production_without_approval", {...s.restore_settle_probe, host_role: "production", approvals: []}, true, "approval_missing");
     return out;
 }
 
@@ -275,7 +290,7 @@ function runnerPayloadCases(): {name: string; payload: unknown; valid: boolean}[
 function buildVectors() {
     const k = testKeypair(), other = testKeypair();
     const taskKey = randomBytes(32);
-    const own = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "restore.target.v1", "compose.render.v1", "test-restore.v1"];
+    const own = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "restore.target.v1", "compose.render.v1", "test-restore.v1", SETTLE_PROBE_CAPABILITY];
     let n = 100;
     const mk = (type: string, o: Partial<Envelope> & {omitTarget?: boolean} = {}, plaintext = Buffer.from(JSON.stringify(samples[type as keyof typeof samples] ?? {}))) => {
         const {omitTarget, ...rest} = o;
@@ -300,6 +315,9 @@ function buildVectors() {
     cases.push({name: "compose_up_targeted_at_another_agent", expect: "target_mismatch", ...mk("compose_up", {target_agent_id: OTHER_AGENT})});
     cases.push({name: "restore_verify_targeted_ok", expect: "ok", ...mk("restore_verify")});
     cases.push({name: "restore_verify_without_target", expect: "target_mismatch", ...mk("restore_verify", {omitTarget: true})});
+    cases.push({name: "restore_settle_probe_targeted_ok", expect: "ok", ...mk("restore_settle_probe")});
+    cases.push({name: "restore_settle_probe_without_target", expect: "target_mismatch", ...mk("restore_settle_probe", {omitTarget: true})});
+    cases.push({name: "restore_settle_probe_targeted_at_another_agent", expect: "target_mismatch", ...mk("restore_settle_probe", {target_agent_id: OTHER_AGENT})});
     cases.push({name: "compose_down_unknown_type", expect: "unsupported_type", ...mk("compose_down", {requires: ["compose.render.v1"], target_agent_id: AGENT}, Buffer.from("{}"))});
 
     // ---- W21 role gating (ADR-008 DD-3): an agent's role comes from its reported capabilities ----
@@ -312,6 +330,7 @@ function buildVectors() {
         {name: "restore_probe_on_runner", expect: "role_forbidden", ...mk("restore_probe")},
         {name: "restore_stage_on_runner", expect: "role_forbidden", ...mk("restore_stage")},
         {name: "compose_up_on_runner", expect: "role_forbidden", ...mk("compose_up")},
+        {name: "restore_settle_probe_on_runner", expect: "role_forbidden", ...mk("restore_settle_probe")},
         {name: "quiesce_on_runner", expect: "role_forbidden", ...mk("quiesce", {}, Buffer.from("{}"))},
         {name: "restore_verify_on_runner", expect: "role_forbidden", ...mk("restore_verify")},
         {name: "unknown_type_on_runner_is_unsupported", expect: "unsupported_type", ...mk("compose_down", {requires: ["compose.render.v1"], target_agent_id: AGENT}, Buffer.from("{}"))},
@@ -526,7 +545,14 @@ describe("W17-i cross-language vectors", () => {
         const v = load();
         expect(v.codes).toEqual([...RESTORE_REASONS, ...MIRROR_AGENT_CODES]);
         expect(Object.keys(v.types).sort()).toEqual([...ALL_TYPES, ...QUIESCE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES].sort()); // W17b: the agent compares this key set with its `TARGETED` list
-        expect(v.targeted).toEqual([...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES]);
+        expect(v.targeted).toEqual([...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES]);
+        // #149: the settle probe is in the shared vectors with its exact signed requires, it is targeted, and the vectors' own agent reports its capability
+        expect(v.types.restore_settle_probe).toEqual(["restore.target.v1", "compose.render.v1", "restore.settle-probe.v1"]);
+        expect(v.targeted).toContain("restore_settle_probe");
+        expect(v.own_capabilities).toContain("restore.settle-probe.v1");
+        expect(v.cases.filter((c) => c.name.startsWith("restore_settle_probe")).map((c) => [c.name, c.expect])).toEqual([["restore_settle_probe_targeted_ok", "ok"], ["restore_settle_probe_without_target", "target_mismatch"], ["restore_settle_probe_targeted_at_another_agent", "target_mismatch"]]);
+        expect(v.runner.cases.find((c) => c.name === "restore_settle_probe_on_runner")?.expect).toBe("role_forbidden");
+        expect(v.payload_cases.filter((c) => c.type === "restore_settle_probe").length).toBeGreaterThanOrEqual(13);
         expect(v.codes).toHaveLength(56); // 34 + the 11 W17b quiesce codes + the 2 W-TR codes + the 9 W22a mirror codes (appended, agent order)
     });
 });

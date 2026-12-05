@@ -1,0 +1,4 @@
+ALTER TABLE "fork_restore_run" DROP CONSTRAINT "fork_restore_run_verification_ck";--> statement-breakpoint
+ALTER TABLE "fork_restore_run_task" DROP CONSTRAINT "fork_restore_run_task_step_ck";--> statement-breakpoint
+ALTER TABLE "fork_restore_run" ADD CONSTRAINT "fork_restore_run_verification_ck" CHECK ("verification" IS NULL OR "verification" IN ('started', 'data_only', 'data_verified', 'verified_by_probe'));--> statement-breakpoint
+ALTER TABLE "fork_restore_run_task" ADD CONSTRAINT "fork_restore_run_task_step_ck" CHECK ("step" IN ('probe', 'stage', 'apply', 'render', 'restore_db', 'compose_up', 'cleanup', 'integrity', 'wipe', 'wipe_check', 'settle_probe'));

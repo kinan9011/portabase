@@ -16,15 +16,17 @@ export const needsCompose = (plan: RestorePlanV1): boolean => live(plan).some((a
 export const needsDb = (plan: RestorePlanV1): boolean => live(plan).some((a) => a.kind === "restore_db_dump" && a.destination.kind === "db_service" && a.source.dbms === "postgresql");
 
 /**
- * verify_manifest → probe → stage → apply → [render → (restore_db) → compose_up → check_services].
+ * verify_manifest → probe → stage → apply → [render → (restore_db) → compose_up → check_services → (settle_probe)].
+ * #149: `settle_probe` exists only when the CALLER (the run-start service) saw the agent report its capability; it is decided once, here, so the run never changes shape.
  * D29 / W17b (quiesce / guard) add their steps HERE with their own handlers. W-TR appends `integrity` for test restores; its verified wipe is a separate post-terminal phase.
  */
-export function deriveSteps(plan: RestorePlanV1): RestoreStep[] {
+export function deriveSteps(plan: RestorePlanV1, o: {settleProbe?: boolean} = {}): RestoreStep[] {
     const steps: RestoreStep[] = ["verify_manifest", "probe", "stage", "apply"];
     if (needsCompose(plan)) {
         steps.push("render");
         if (needsDb(plan)) steps.push("restore_db");
         steps.push("compose_up", "check_services");
+        if (o.settleProbe === true) steps.push("settle_probe");
     }
     // W-TR: a data-only test restore ends with the engine integrity check (only when at least one artifact has a checker). D6 (#164): a staged volume archive counts too: the
     // step then runs the volume scan where the agent can, and records "not available" where it cannot (the step itself is fixed at run creation).

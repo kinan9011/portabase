@@ -1,7 +1,7 @@
 import type {Action, RestorePlanV1} from "@/fork/restore/schema";
 import type {ApprovalKind} from "@/fork/restore/vocab";
 import type {z} from "zod";
-import type {ApplyPayload, CleanupPayload, ComposeRef, DbPayload, ProbePayload, RenderPayload, RestoreHeader, StagePayload, UpPayload, VerifyPayload} from "./payload-schema";
+import type {ApplyPayload, CleanupPayload, ComposeRef, DbPayload, ProbePayload, RenderPayload, RestoreHeader, SettleProbePayload, StagePayload, UpPayload, VerifyPayload} from "./payload-schema";
 
 /**
  * Pure payload builders of the W17-i restore tasks (plan-W17 §4.0, §4.1 i-2): a verified plan in, a strict payload out. NO I/O, no clock, no env, no DB
@@ -215,4 +215,10 @@ export function buildUpPayload(i: BuildInput, manifestSha256: string, ref: z.inf
         return a.destination.name;
     });
     return {...buildHeader(i), manifest_sha256: manifestSha256, compose: ref, compose_sha256: composeSha256, approval: approval ?? null, volumes};
+}
+
+/** #149: the settle probe's payload. Optional keys are omitted unless given, so an absent `expected_services` stays absent on the wire. */
+export function buildSettlePayload(i: BuildInput, o: {settleSeconds: number; expectedServices?: readonly string[]}): z.infer<typeof SettleProbePayload> {
+    if (!live(i.plan).some((a) => a.kind === "compose_up")) throw new BuildError("mode_unsupported");
+    return {...buildHeader(i), settle_seconds: o.settleSeconds, ...(o.expectedServices && o.expectedServices.length > 0 ? {expected_services: [...o.expectedServices]} : {})};
 }
