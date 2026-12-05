@@ -133,12 +133,42 @@ export function engineCheckCount(plan: RestorePlanV1): {checkable: number; notSu
     return {checkable: ok.size, notSupported: no.size};
 }
 
-export function buildVerifyPayload(i: BuildInput, manifestSha256: string): z.infer<typeof VerifyPayload> {
+/**
+ * D6 (#164): staged VOLUME archives of a TEST plan that no engine check covers (`restore_volume` actions; DISTINCT `artifact_ids[0]`, ordered as the plan lists them).
+ * The agent scans those for SQLite files. Pure, index-free: the step derivation counts with it.
+ */
+export function volumeScanArtifacts(plan: RestorePlanV1): string[] {
+    if (plan.purpose !== "test_restore") return [];
+    const covered = new Set<string>();
+    for (const a of live(plan)) if (engineOf(a) && a.artifact_ids[0] !== undefined) covered.add(a.artifact_ids[0]);
+    const out = new Set<string>();
+    for (const a of live(plan)) {
+        const id = a.artifact_ids[0];
+        if (a.kind === "restore_volume" && id !== undefined && !covered.has(id)) out.add(id);
+    }
+    return [...out];
+}
+export const volumeScanCount = (plan: RestorePlanV1): number => volumeScanArtifacts(plan).length;
+
+/**
+ * `volumeScan` asks for the volume archives to be scanned (the caller decided the agent can do it). `volumeIndexes` = manifest indexes whose artifact the agent classifies as a
+ * volume (`engine === "docker-volume" || source_name.startsWith("volume_")`): a planned volume whose manifest artifact is not one is `manifest_mismatch`, never sent.
+ */
+export function buildVerifyPayload(i: BuildInput, manifestSha256: string, o: {volumeScan?: boolean; volumeIndexes?: ReadonlySet<number>} = {}): z.infer<typeof VerifyPayload> {
     if (i.plan.purpose !== "test_restore") throw new BuildError("mode_unsupported");
     const header = buildHeader(i);
     const {checks} = engineChecks(i);
-    if (checks.length === 0) throw new BuildError("mode_unsupported");
-    return {...header, manifest_sha256: manifestSha256, checks};
+    const volumes: number[] = [];
+    if (o.volumeScan) {
+        for (const id of volumeScanArtifacts(i.plan)) {
+            const ix = i.indexOf.get(id);
+            if (ix === undefined || !o.volumeIndexes?.has(ix)) throw new BuildError("manifest_mismatch");
+            volumes.push(ix);
+        }
+        volumes.sort((x, y) => x - y);
+    }
+    if (checks.length === 0 && volumes.length === 0) throw new BuildError("mode_unsupported");
+    return {...header, manifest_sha256: manifestSha256, checks, ...(volumes.length > 0 ? {volumes} : {})};
 }
 
 export function buildCleanupPayload(i: BuildInput, c: {workspace: boolean; volumes: boolean; networks: boolean; containers: boolean}): z.infer<typeof CleanupPayload> {

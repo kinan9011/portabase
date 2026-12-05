@@ -6,7 +6,7 @@ import {CONFIGURE} from "@/fork/ui/labels";
 import {failureSentence} from "@/fork/ui/recovery/model";
 import {fmtUtc} from "@/fork/ui/stacks/format";
 import {PrivacyEditor, TestRestoreActions, TestRestoreEditor, TestRestorePoller} from "./test-restore-edit.client";
-import {TR, skipText, wipeReasonText} from "./labels";
+import {TR, integrityLines, skipText, wipeReasonText} from "./labels";
 
 const presetLabel = (p: string) => CONFIGURE.schedule.presets[(SCHEDULE_PRESETS as readonly string[]).includes(p) ? (p as SchedulePreset) : "cron"];
 
@@ -22,10 +22,7 @@ export function lastResultLines(v: TestRestoreView, machine: string): {headline:
         : l.state === "failed" || l.state === "incomplete" ? TR.last.failedPrefix + failureSentence(l.reason, machine).text
         : l.state === "cancelled" ? TR.last.cancelled : TR.last.running;
     const tone = l.state === "succeeded" ? "success" : l.state === "failed" || l.state === "incomplete" ? "danger" : "neutral";
-    const integrity: string[] = [];
-    if (l.integrity && l.integrity.checked > 0) integrity.push(TR.integrity.checked(l.integrity.checked));
-    if (l.integrity && l.integrity.notSupported > 0) integrity.push(TR.integrity.notSupported(l.integrity.notSupported));
-    if (l.state === "succeeded" && l.integrity === null) integrity.push(TR.integrity.none);
+    const integrity = integrityLines(l.integrity, l.state === "succeeded");
     const w = l.wipe.state;
     const wipe = w === null ? (l.state === "running" || l.state === "awaiting_approval" ? null : TR.wipe.pending)
         : w === "running" ? TR.wipe.running : w === "verified" ? TR.wipe.verified : w === "not_needed" ? TR.wipe.not_needed : TR.wipe.failed(wipeReasonText(l.wipe.reason));

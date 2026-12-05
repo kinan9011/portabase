@@ -10,6 +10,7 @@ import {DangerousActionConfirm} from "@/fork/ui/dangerous-action-confirm";
 import {ReasonButton} from "@/fork/ui/disabled-reason";
 import {PRIMARY_AA} from "@/fork/ui/recovery/style";
 import {SERVICE_STATE_LABELS} from "@/fork/ui/labels";
+import {integrityLines} from "@/fork/ui/stacks/test-restore/labels";
 import {verdict} from "@/fork/ui/recovery/call";
 import {CANCEL_REFUSAL_TEXT, CLEANUP_REFUSAL_TEXT, POLICY_REFUSAL_TEXT, RECOVERY, RULE_TEXT, R_PROD, STATE_CHIP, STEP_TEXT, UNKNOWN_RULE} from "@/fork/ui/recovery/labels";
 import {elapsed, failureSentence, isActiveState, isPolling, runHeadline, stepStatus} from "@/fork/ui/recovery/model";
@@ -112,6 +113,13 @@ export function RunView({initial, appName, canExecute, canApproveProduction, loc
                     <ul className="flex flex-wrap gap-2">
                         {view.services.map((s) => { const d = SERVICE_STATE_LABELS[(Object.hasOwn(SERVICE_STATE_LABELS, s.state) ? s.state : "absent") as keyof typeof SERVICE_STATE_LABELS]; return <li key={s.service} className="flex items-center gap-2 text-sm"><span className="font-medium">{s.service}</span><ToneBadge tone={d.tone}>{d.label}</ToneBadge></li>; })}
                     </ul>
+                </section>
+            )}
+
+            {view.purpose === "test_restore" && (view.integrity != null || view.state === "succeeded") && (
+                <section aria-labelledby="int-h" data-testid="run-integrity">
+                    <h2 id="int-h" className="mb-2 text-lg font-semibold">{RECOVERY.run.integrity}</h2>
+                    <ul className="list-disc space-y-1 pl-5 text-sm break-words">{integrityLines(view.integrity ?? null, view.state === "succeeded").map((x) => <li key={x}>{x}</li>)}</ul>
                 </section>
             )}
 

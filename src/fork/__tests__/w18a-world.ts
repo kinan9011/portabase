@@ -77,9 +77,9 @@ export function harness(t: W04Db, kek: string, key: Key, org: string) {
     };
 
     /** The fake agent: leases the next task of `w.agent` and answers it. `script[type]` overrides the default reply; `lapse` leases without answering. */
-    const agentStep = async (w: W17, script: Record<string, Reply | undefined> = {}, o: {lapse?: boolean} = {}): Promise<{type: string; taskId: string} | null> => {
+    const agentStep = async (w: W17, script: Record<string, Reply | undefined> = {}, o: {lapse?: boolean; caps?: string[]} = {}): Promise<{type: string; taskId: string} | null> => {
         const e = await enr(w.agent);
-        const l = await leaseTask(t.db, e, {capabilities: CAPS, leaseSeconds: 60, now: now()});
+        const l = await leaseTask(t.db, e, {capabilities: o.caps ?? CAPS, leaseSeconds: 60, now: now()});
         if (!l) return null;
         const type = JSON.parse(l.envelope).type as string;
         if (o.lapse) return {type, taskId: l.task_id};

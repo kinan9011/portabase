@@ -155,7 +155,7 @@ export const RECOVERY = {
         updated: (t: string) => `Updated ${t}`, pollError: "Could not refresh. Retrying… The restore keeps running on the server.",
         awaitingTitle: "The app asks for permissions a restore does not give by default", awaitingAllow: COPY_DECK["go.allow"], allowButton: "Allow and continue", allowLabel: (s: string) => `Type ALLOW ${s} to allow`,
         awaitingPreparing: "The app's settings are being prepared again. This page updates by itself.", allowSuffix: (m: string) => `Allow only if you trust this app to do that on ${m}.`,
-        services: "Services", cancel: "Cancel restore…", cancelTitle: "Cancel this restore?", cancelBody: (m: string) => `Steps already done are not undone. Anything this restore created stays on ${m} until you remove it.`, cancelConfirm: "Cancel restore", cancelKeep: "Keep going",
+        services: "Services", integrity: "Data check", cancel: "Cancel restore…", cancelTitle: "Cancel this restore?", cancelBody: (m: string) => `Steps already done are not undone. Anything this restore created stays on ${m} until you remove it.`, cancelConfirm: "Cancel restore", cancelKeep: "Keep going",
         cancelling: COPY_DECK["run.cancelling"],
         cleanup: COPY_DECK["run.cleanup"], cleanupButton: "Remove what this restore created…", cleanupTitle: "Remove what this restore created?",
         cleanupBody: (m: string, incomplete: boolean) => `This removes only the containers, volumes, networks and the folder this restore created on ${m}. Nothing else is touched.${incomplete ? " The restored data is removed too." : ""}`,

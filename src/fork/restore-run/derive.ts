@@ -1,6 +1,6 @@
 import {z} from "zod";
 import type {RestorePlanV1} from "@/fork/restore/schema";
-import {engineCheckCount} from "@/fork/restore-tasks/build";
+import {engineCheckCount, volumeScanCount} from "@/fork/restore-tasks/build";
 import type {RestoreStep} from "./vocab";
 
 /**
@@ -26,16 +26,105 @@ export function deriveSteps(plan: RestorePlanV1): RestoreStep[] {
         if (needsDb(plan)) steps.push("restore_db");
         steps.push("compose_up", "check_services");
     }
-    // W-TR: a data-only test restore ends with the engine integrity check (only when at least one artifact has a checker)
-    if (plan.purpose === "test_restore" && engineCheckCount(plan).checkable > 0) steps.push("integrity");
+    // W-TR: a data-only test restore ends with the engine integrity check (only when at least one artifact has a checker). D6 (#164): a staged volume archive counts too: the
+    // step then runs the volume scan where the agent can, and records "not available" where it cannot (the step itself is fixed at run creation).
+    if (plan.purpose === "test_restore" && (engineCheckCount(plan).checkable > 0 || volumeScanCount(plan) > 0)) steps.push("integrity");
     return steps;
 }
 
-const Verify = z.object({checks: z.array(z.object({index: z.number(), engine: z.enum(["sqlite", "postgresql"]), status: z.literal("ok")})).max(100)});
-/** W-TR: the `restore_verify` result must report exactly `expected` checks, all `ok`. Anything else is `integrity_failed`. */
-export function checkVerify(result: unknown, expected: number): Check {
+const nn = z.number().int().min(0).max(1_000_000);
+export const VOLUME_SKIP_REASONS = ["too_many_files", "file_too_large", "archive_budget"] as const;
+export type VolumeSkipReason = (typeof VOLUME_SKIP_REASONS)[number];
+/** One `volume_scan[]` entry of the agent (#164). Statuses are consistent with their counts: the dashboard repeats what the agent derives and refuses anything else. */
+const VolumeScan = z.object({
+    index: z.number().int().min(0).max(1999),
+    status: z.enum(["ok", "no_sqlite", "skipped"]),
+    sqlite_files: nn, checked: nn, skipped_count: nn,
+    skipped: z.array(z.object({path: z.string().max(1024), reason: z.enum(VOLUME_SKIP_REASONS)})).max(32),
+    symlinks_ignored: nn,
+    note: z.literal("no_sqlite_found").optional(),
+}).refine((v) => v.sqlite_files === v.checked + v.skipped_count && v.skipped.length <= v.skipped_count
+    && (v.status === "ok" ? v.checked > 0 : v.status === "no_sqlite" ? v.sqlite_files === 0 : v.checked === 0 && v.sqlite_files > 0), "volume_scan");
+export type VolumeScanEntry = z.infer<typeof VolumeScan>;
+const Verify = z.object({
+    checks: z.array(z.object({index: z.number(), engine: z.enum(["sqlite", "postgresql"]), status: z.literal("ok")})).max(100),
+    volume_scan: z.array(VolumeScan).max(100).optional(),
+});
+/**
+ * W-TR: the `restore_verify` result must report exactly `expected` checks, all `ok`. Anything else is `integrity_failed`.
+ * D6: `volumes` = how many volume archives were asked for (0 = none: `volume_scan` must then be absent). Otherwise exactly that many distinct entries.
+ */
+export function checkVerify(result: unknown, expected: number, volumes = 0): Check {
     const r = Verify.safeParse(result);
-    return r.success && r.data.checks.length === expected ? OK : bad("integrity_failed");
+    if (!r.success || r.data.checks.length !== expected) return bad("integrity_failed");
+    const scan = r.data.volume_scan;
+    if (volumes === 0) return scan === undefined ? OK : bad("integrity_failed");
+    return scan !== undefined && scan.length === volumes && new Set(scan.map((v) => v.index)).size === volumes ? OK : bad("integrity_failed");
+}
+/** The validated `volume_scan` of a result that `checkVerify` accepted (`null` when there is none). */
+export const volumeScanOf = (result: unknown): VolumeScanEntry[] | null => {
+    const r = Verify.safeParse(result);
+    return r.success && r.data.volume_scan ? r.data.volume_scan : null;
+};
+
+/** A path the AGENT reported (untrusted): at most 100 characters, control and format characters (incl. bidi overrides) replaced. Display text only. */
+export const MAX_SHOWN_PATH = 100;
+export const safePath = (p: string): string => [...p].slice(0, MAX_SHOWN_PATH).map((c) => (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(c) ? "?" : c)).join("");
+
+/** `integrity_failed` with detail `sqlite_volume`: which SQLite file of a volume archive failed (path only; the agent never returns engine output). */
+export function volumeFailureOf(result: unknown): {path: string} | null {
+    const r = z.object({detail: z.literal("sqlite_volume"), path: z.string().min(1).max(4096)}).safeParse(result);
+    return r.success ? {path: safePath(r.data.path)} : null;
+}
+
+// --- stored summary (`fork_restore_run.integrity`, jsonb, CHECK octet_length ≤ 1024) and its view ---
+const STORED_MAX_BYTES = 1000;
+const MAX_STORED_SKIPS = 5;
+export type StoredIntegrity = {
+    checked: number; failed: number; not_supported: number;
+    volumes?: {archives: number; files_ok: number; no_sqlite: number; skipped_count: number; skipped: {path: string; reason: VolumeSkipReason}[]};
+    volumes_unavailable?: number;
+    volume_failure?: {path: string};
+};
+const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+
+/** Counts of a finished check (+ aggregated volume scans, or the number of volume archives that could not be scanned). Listed skips are dropped until it fits the column. */
+export function summarizeIntegrity(c: {checked: number; notSupported: number}, scans: readonly VolumeScanEntry[] | null, volumesUnavailable: number): StoredIntegrity {
+    const out: StoredIntegrity = {checked: c.checked, failed: 0, not_supported: c.notSupported};
+    if (scans && scans.length > 0) {
+        const skipped = scans.flatMap((s) => s.skipped.map((k) => ({path: safePath(k.path), reason: k.reason}))).slice(0, MAX_STORED_SKIPS);
+        out.volumes = {archives: scans.length, files_ok: scans.reduce((n, s) => n + s.checked, 0), no_sqlite: scans.filter((s) => s.status === "no_sqlite").length,
+            skipped_count: scans.reduce((n, s) => n + s.skipped_count, 0), skipped};
+        while (bytes(out) > STORED_MAX_BYTES && out.volumes.skipped.length > 0) out.volumes.skipped.pop();
+    }
+    if (volumesUnavailable > 0) out.volumes_unavailable = volumesUnavailable;
+    return out;
+}
+export const failedIntegrity = (notSupported: number, f: {path: string}): StoredIntegrity => ({checked: 0, failed: 1, not_supported: notSupported, volume_failure: f});
+
+const StoredSkip = z.object({path: z.string().max(1024), reason: z.enum(VOLUME_SKIP_REASONS)});
+const Stored = z.object({
+    checked: nn, failed: nn, not_supported: nn,
+    volumes: z.object({archives: nn, files_ok: nn, no_sqlite: nn, skipped_count: nn, skipped: z.array(StoredSkip).max(MAX_STORED_SKIPS)}).optional(),
+    volumes_unavailable: nn.optional(),
+    volume_failure: z.object({path: z.string().max(1024)}).optional(),
+});
+export const IntegrityView = z.strictObject({
+    checked: z.number(), failed: z.number(), notSupported: z.number(),
+    volumes: z.strictObject({archives: z.number(), filesOk: z.number(), noSqlite: z.number(), skippedCount: z.number(), skipped: z.array(z.strictObject({path: z.string(), reason: z.enum(VOLUME_SKIP_REASONS)})).max(MAX_STORED_SKIPS)}).optional(),
+    volumesUnavailable: z.number().optional(),
+    volumeFailure: z.strictObject({path: z.string()}).optional(),
+});
+export type IntegrityView = z.infer<typeof IntegrityView>;
+/** jsonb → view (re-sanitised: a stored value is never trusted for display). Anything that is not a finished summary (e.g. the in-flight request marker) is `null`. */
+export function integrityViewOf(v: unknown): IntegrityView | null {
+    const r = Stored.safeParse(v);
+    if (!r.success) return null;
+    const d = r.data;
+    return {checked: d.checked, failed: d.failed, notSupported: d.not_supported,
+        ...(d.volumes ? {volumes: {archives: d.volumes.archives, filesOk: d.volumes.files_ok, noSqlite: d.volumes.no_sqlite, skippedCount: d.volumes.skipped_count, skipped: d.volumes.skipped.map((k) => ({path: safePath(k.path), reason: k.reason}))}} : {}),
+        ...(d.volumes_unavailable ? {volumesUnavailable: d.volumes_unavailable} : {}),
+        ...(d.volume_failure ? {volumeFailure: {path: safePath(d.volume_failure.path)}} : {})};
 }
 
 /** Σ distinct-artifact `expect.plaintext_size` (nulls ignored). */

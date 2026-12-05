@@ -37,7 +37,16 @@ export const TR = {
         link: "Open the restore run", duration: (s: number) => `Took ${fmtDuration(s)}`},
     integrity: {checked: (n: number) => `${n} database${n === 1 ? "" : "s"} checked by the database's own integrity check.`,
         notSupported: (n: number) => `${n} database${n === 1 ? "" : "s"} not engine-checked (no checker for this engine).`,
-        none: "No database engine check ran: the restored files were checked against the signed checksums only."},
+        none: "No database engine check ran: the restored files were checked against the signed checksums only.",
+        // D6 (#164): SQLite files found inside volume archives. The path is data from the test machine: it is only ever shown as plain text, cut to 100 characters.
+        volumeOk: (n: number) => `${n} SQLite file${n === 1 ? "" : "s"} in volume archives passed the engine integrity check.`,
+        volumeNone: (n: number) => `No SQLite file found in ${n} volume archive${n === 1 ? "" : "s"}: verified by signed checksums only.`,
+        volumeSkipped: (n: number) => `${n} SQLite file${n === 1 ? "" : "s"} in volume archives not engine-verified (over a size or file-count limit).`,
+        volumeSkippedItem: (path: string, why: string) => `Not engine-verified: ${path} (${why})`,
+        volumeSkippedMore: (n: number) => `${n} more not engine-verified, not listed.`,
+        volumeReason: {too_many_files: "more SQLite files than the check covers per archive", file_too_large: "file over the size limit of the check", archive_budget: "archive over the total size limit of the check"} as Record<string, string>,
+        volumeUnavailable: (n: number) => `Volume scan not available on this agent version: ${n} volume archive${n === 1 ? "" : "s"} verified by signed checksums only.`,
+        volumeFailed: (path: string) => `A SQLite file in a volume archive failed the database's own integrity check: ${path}`},
     wipe: {pending: "Wipe of the copy is about to start.", running: "Wiping the copy…", verified: "Copy wiped and checked: it is gone from the test machine.",
         not_needed: "Nothing to wipe: no data was copied.", failed: (why: string) => `The copy could not be wiped: ${why} The next test restore waits until it is wiped.`},
     wipeReason: {agent_offline: "the test machine did not answer.", wipe_unverified: "the check afterwards still found the copy.", wipe_timeout: "it did not finish within 24 hours.",
@@ -63,3 +72,30 @@ export const TR = {
 export const wipeReasonText = (r: string | null): string => (r && Object.hasOwn(TR.wipeReason, r) ? TR.wipeReason[r as WipeReason] : TR.wipeReason.internal_error);
 export const skipText = (r: string | null): string => (r && Object.hasOwn(TR.skip, r) ? TR.skip[r as SkipReason] : r ? TR.skipOther(r) : TR.skip.internal_error);
 export const refusalText = (c: string | undefined): string => (c && Object.hasOwn(TR.refusal, c) ? TR.refusal[c as TrRefusal] : TR.refusal.internal_error);
+
+/** Untrusted path from the agent: no control or format characters, at most 100 characters (the server already cuts it; this is the render-side guard). */
+const shownPath = (p: string): string => [...p].slice(0, 100).map((c) => (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(c) ? "?" : c)).join("");
+
+/** The "what was checked" lines of a finished or failed test restore, shared by the Schedule panel and the restore run page. Plain strings: callers render them as text. */
+export type IntegrityLinesInput = {
+    checked: number; notSupported: number;
+    volumes?: {filesOk: number; noSqlite: number; skippedCount: number; skipped: readonly {path: string; reason: string}[]};
+    volumesUnavailable?: number; volumeFailure?: {path: string};
+};
+export function integrityLines(i: IntegrityLinesInput | null, succeeded: boolean): string[] {
+    const out: string[] = [];
+    if (i && i.checked > 0) out.push(TR.integrity.checked(i.checked));
+    if (i && i.notSupported > 0) out.push(TR.integrity.notSupported(i.notSupported));
+    const v = i?.volumes;
+    if (v && v.filesOk > 0) out.push(TR.integrity.volumeOk(v.filesOk));
+    if (v && v.noSqlite > 0) out.push(TR.integrity.volumeNone(v.noSqlite));
+    if (v && v.skippedCount > 0) {
+        out.push(TR.integrity.volumeSkipped(v.skippedCount));
+        for (const k of v.skipped) out.push(TR.integrity.volumeSkippedItem(shownPath(k.path), Object.hasOwn(TR.integrity.volumeReason, k.reason) ? TR.integrity.volumeReason[k.reason]! : "over a limit of the check"));
+        if (v.skippedCount > v.skipped.length) out.push(TR.integrity.volumeSkippedMore(v.skippedCount - v.skipped.length));
+    }
+    if (i && i.volumesUnavailable) out.push(TR.integrity.volumeUnavailable(i.volumesUnavailable));
+    if (i?.volumeFailure) out.push(TR.integrity.volumeFailed(shownPath(i.volumeFailure.path)));
+    if (succeeded && i === null) out.push(TR.integrity.none);
+    return [...new Set(out)]; // lines are React keys: an identical line twice (same path in two archives) says nothing new
+}

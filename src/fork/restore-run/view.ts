@@ -13,7 +13,7 @@ import {latestRender, renderVerdict} from "@/fork/restore-tasks/render";
 import {loadPlanRow} from "@/fork/restore/service";
 import type {StepRecord} from "@/fork/runs/engine";
 import type {RestoreRunDeps} from "./deps";
-import {parseServices} from "./derive";
+import {IntegrityView, integrityViewOf, parseServices} from "./derive";
 import {REASON_RE, STEP_TASK_TYPE, type JournalStep} from "./vocab";
 
 /**
@@ -38,7 +38,7 @@ export const RestoreRunView = z.strictObject({
     nextSteps: z.array(z.enum(["reattach_backups"])),
     /** W-TR: how the run was started, the engine-check counts of a test restore, and the verified wipe of its scratch copy (codes and states only). */
     trigger: z.enum(["manual", "schedule"]),
-    integrity: z.strictObject({checked: z.number(), failed: z.number(), notSupported: z.number()}).nullable(),
+    integrity: IntegrityView.nullable(),
     wipe: z.strictObject({state: z.string(), reason: z.string().nullable(), finishedAt: iso.nullable()}).nullable(),
 });
 export type RestoreRunView = z.infer<typeof RestoreRunView>;
@@ -63,11 +63,6 @@ export async function journalOfRun(db: RestoreRunDeps["db"], runId: string): Pro
     return rows.map((r) => ({step: r.j.step, attempt: r.j.attempt, status: r.t?.status ?? null, reason: r.t?.status && (r.t.status === "failed" || r.t.status === "rejected") ? reasonOf(r.t.result) : null, attempts: r.t?.attempts ?? null}));
 }
 
-const integrityOf = (v: unknown): RestoreRunView["integrity"] => {
-    const r = z.object({checked: z.number(), failed: z.number(), not_supported: z.number()}).safeParse(v);
-    return r.success ? {checked: r.data.checked, failed: r.data.failed, notSupported: r.data.not_supported} : null;
-};
-
 export function toRestoreRunView(run: RunRow, journal: readonly JournalView[], extra: {awaiting: RestoreRunView["awaiting"]; overrides: RestoreRunView["overrides"]; targetProject: string | null}): RestoreRunView {
     const newest = (step: string) => journal.find((j) => j.step === step) ?? null; // journal is newest-attempt first
     const steps = (run.steps as StepRecord[]).map((s) => {
@@ -83,7 +78,7 @@ export function toRestoreRunView(run: RunRow, journal: readonly JournalView[], e
         cleanup: c?.status ? {status: c.status, reason: c.reason, attempts: c.attempts ?? 0} : null,
         nextSteps: run.state === "succeeded" && run.purpose !== "test_restore" ? ["reattach_backups"] : [],
         trigger: run.trigger === "schedule" ? "schedule" : "manual",
-        integrity: integrityOf(run.integrity),
+        integrity: integrityViewOf(run.integrity),
         wipe: run.wipeState ? {state: run.wipeState, reason: run.wipeReason, finishedAt: run.wipeFinishedAt ? run.wipeFinishedAt.toISOString() : null} : null,
     });
 }

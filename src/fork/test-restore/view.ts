@@ -9,6 +9,7 @@ import {nextRuns, toCron, ScheduleSchema} from "@/fork/schedule/schedule";
 import {testRestoreFacet} from "./facet";
 import {lastTestRestoreVerifiedAt, scheduleRow, staleAfterDaysOf, testHostCandidates} from "./load";
 import {assertViewable, type TestRestoreDeps} from "./view-gate";
+import {IntegrityView, integrityViewOf} from "@/fork/restore-run/derive";
 import {REASON_OK} from "./vocab";
 
 /**
@@ -26,7 +27,7 @@ export const TestRestoreView = z.strictObject({
     facet: z.strictObject({daysAgo: z.number().nullable(), stale: z.boolean()}),
     last: z.strictObject({
         runId: z.string(), state: z.string(), reason: z.string().nullable(), trigger: z.string(), startedAt: iso, finishedAt: iso.nullable(), durationSeconds: z.number().nullable(),
-        integrity: z.strictObject({checked: z.number(), failed: z.number(), notSupported: z.number()}).nullable(),
+        integrity: IntegrityView.nullable(),
         wipe: z.strictObject({state: z.string().nullable(), reason: z.string().nullable(), finishedAt: iso.nullable()}),
     }).nullable(),
     admin: z.strictObject({
@@ -37,10 +38,6 @@ export const TestRestoreView = z.strictObject({
 });
 export type TestRestoreView = z.infer<typeof TestRestoreView>;
 
-const countsOf = (v: unknown): NonNullable<TestRestoreView["last"]>["integrity"] => {
-    const r = z.object({checked: z.number(), failed: z.number(), not_supported: z.number()}).safeParse(v);
-    return r.success ? {checked: r.data.checked, failed: r.data.failed, notSupported: r.data.not_supported} : null;
-};
 const safe = (s: string | null): string | null => (s && REASON_OK.test(s) ? s : null);
 
 export async function getTestRestoreView(d: TestRestoreDeps, raw: unknown): Promise<{ok: true; view: TestRestoreView} | {ok: false; code: "forbidden" | "not_found" | "invalid_input"}> {
@@ -73,7 +70,7 @@ export async function getTestRestoreView(d: TestRestoreDeps, raw: unknown): Prom
         facet: f,
         last: run ? {
             runId: run.id, state: run.state, reason: safe(run.reason), trigger: run.trigger, startedAt: run.createdAt.toISOString(), finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null,
-            durationSeconds: run.finishedAt ? Math.max(0, Math.round((run.finishedAt.getTime() - run.createdAt.getTime()) / 1000)) : null, integrity: countsOf(run.integrity),
+            durationSeconds: run.finishedAt ? Math.max(0, Math.round((run.finishedAt.getTime() - run.createdAt.getTime()) / 1000)) : null, integrity: integrityViewOf(run.integrity),
             wipe: {state: run.wipeState, reason: safe(run.wipeReason), finishedAt: run.wipeFinishedAt ? run.wipeFinishedAt.toISOString() : null},
         } : null,
         admin: can.configure ? {restoreRoot: row?.restoreRoot ?? null, candidates: await testHostCandidates(d.db, g.organizationId), schedule: sched, targetAgentId: row?.targetAgentId ?? null} : null,

@@ -1,7 +1,8 @@
 import {and, desc, eq} from "drizzle-orm";
 import type {ForkPrincipal} from "@/fork/acl";
 import {expireQueuedTask} from "@/fork/agent-channel/tasks";
-import {forkAgentTask} from "@/fork/db/schema/agent-channel";
+import {TEST_RESTORE_CAPABILITY, VOLUME_SCAN_CAPABILITY} from "@/fork/agent-channel/vocab";
+import {forkAgentEnrollment, forkAgentTask} from "@/fork/db/schema/agent-channel";
 import {forkRecoveryPoint} from "@/fork/db/schema/recovery";
 import {forkRestoreOverride} from "@/fork/db/schema/restore-override";
 import {forkRestoreRun, forkRestoreRunTask} from "@/fork/db/schema/restore-run";
@@ -10,12 +11,12 @@ import {enqueueForkNotification} from "@/fork/notify";
 import {checkPolicyApproval} from "@/fork/policy/approval";
 import {RULES_SHA256} from "@/fork/policy/rules";
 import {done, fail, wait, type Handlers, type StepOutcome} from "@/fork/runs/engine";
-import {engineCheckCount, workspaceOf} from "@/fork/restore-tasks/build";
+import {engineCheckCount, volumeScanCount, workspaceOf} from "@/fork/restore-tasks/build";
 import {enqueueRestoreTask, resolveManifest, type RestoreTaskDeps} from "@/fork/restore-tasks/enqueue";
 import {latestRender, renderVerdict} from "@/fork/restore-tasks/render";
 import type {PlanRow} from "@/fork/restore/service";
 import type {RestorePlanV1} from "@/fork/restore/schema";
-import {checkDb, checkProbe, checkServices, checkStage, checkVerify, parseServices, type Check} from "./derive";
+import {checkDb, checkProbe, checkServices, checkStage, checkVerify, failedIntegrity, integrityViewOf, parseServices, summarizeIntegrity, volumeFailureOf, volumeScanOf, type Check} from "./derive";
 import type {RestoreRunDeps} from "./deps";
 import {defaultManifestFetch, type ManifestBundle} from "./manifest";
 import {MAX_EXPIRED_REENQUEUES, REASON_RE, STEP_TASK_TYPE, TRANSIENT_REFUSALS, type JournalStep, type RestoreStep} from "./vocab";
@@ -49,12 +50,13 @@ export async function journalRows(db: ForkDb, runId: string, step: JournalStep):
 }
 
 /** Task deps for one enqueue: acts as the run's STARTER and writes the journal row in the enqueue transaction. */
-export function taskDeps(ctx: Pick<RunCtx, "d" | "principal" | "now"> & {run: {id: string}}, j: {step: JournalStep; attempt: number; overrideRevision?: number | null}): RestoreTaskDeps {
+export function taskDeps(ctx: Pick<RunCtx, "d" | "principal" | "now"> & {run: {id: string}}, j: {step: JournalStep; attempt: number; overrideRevision?: number | null; afterInsert?: (tx: ForkDb) => Promise<void>}): RestoreTaskDeps {
     const {manifest: _m, principalOf: _p, maxRunMs: _x, owner: _o, ...channel} = ctx.d;
     return {
         ...channel, principal: ctx.principal, now: () => ctx.now,
         onTaskInserted: async (tx, t) => {
             await tx.insert(forkRestoreRunTask).values({runId: ctx.run.id, step: j.step, attempt: j.attempt, taskType: t.type, taskId: t.taskId, overrideRevision: j.overrideRevision ?? null, createdAt: ctx.now});
+            if (j.afterInsert) await j.afterInsert(tx); // same transaction as the task row
         },
     };
 }
@@ -83,7 +85,19 @@ type TaskStepOpts = {
     /** A succeeded task that is no longer what the run needs (render of an older override revision) is replaced by a new attempt. */
     replaceWhen?: (last: JournalRow) => boolean;
     overrideRevision?: () => Promise<number>;
+    /** Runs in the enqueue transaction, right after the journal row (D6: records what the integrity task was asked to do). */
+    afterInsert?: (tx: ForkDb) => Promise<void>;
+    /** A failed / rejected task: lets a step keep a bounded, sanitised detail of the agent's result before the step fails (D6: the SQLite file that failed). */
+    onFailed?: (result: unknown) => Promise<void>;
 };
+
+/** D6: was a volume scan asked of this run's integrity task? (the in-flight marker, or an already stored summary that carries scan counts) */
+const scanRequested = (integrity: unknown): boolean => (integrity as {volume_scan_requested?: unknown} | null)?.volume_scan_requested === true || integrityViewOf(integrity)?.volumes !== undefined;
+/** The target reports the capability that makes `restore_verify` accept `volumes` (next to `test-restore.v1`). An unknown string never matches; nothing here parses a capability. */
+async function agentScansVolumes(db: ForkDb, agentId: string): Promise<boolean> {
+    const [e] = await db.select({capabilities: forkAgentEnrollment.capabilities}).from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, agentId));
+    return !!e && [TEST_RESTORE_CAPABILITY, VOLUME_SCAN_CAPABILITY].every((cap) => e.capabilities.includes(cap));
+}
 
 const isOutcome = (x: Check | StepOutcome): x is StepOutcome => "kind" in x;
 
@@ -99,7 +113,7 @@ async function taskStep(ctx: RunCtx, o: TaskStepOpts): Promise<StepOutcome> {
             m = await manifestOf(ctx);
             if (!m) return wait(); // storage unreachable right now: retry next tick (bounded by the run deadline)
         }
-        const res = await enqueueRestoreTask(taskDeps(ctx, {step: o.step, attempt: (last?.attempt ?? 0) + 1, overrideRevision: o.overrideRevision ? await o.overrideRevision() : null}), o.input(m));
+        const res = await enqueueRestoreTask(taskDeps(ctx, {step: o.step, attempt: (last?.attempt ?? 0) + 1, overrideRevision: o.overrideRevision ? await o.overrideRevision() : null, afterInsert: o.afterInsert}), o.input(m));
         return res.ok ? wait() : refusalOutcome(res.code);
     };
     if (!last) return enqueue();
@@ -112,7 +126,9 @@ async function taskStep(ctx: RunCtx, o: TaskStepOpts): Promise<StepOutcome> {
             if (isOutcome(c)) return c;
             return c.ok ? done() : fail(c.code);
         }
-        case "failed": case "rejected": return fail(agentReason(last.task.result));
+        case "failed": case "rejected":
+            if (o.onFailed) await o.onFailed(last.task.result);
+            return fail(agentReason(last.task.result));
         case "expired": {
             // the agent never started it (offline): a fresh task, up to the budget
             const expired = rows.filter((r) => r.task?.status === "expired").length;
@@ -214,20 +230,43 @@ export function handlers(ctx: RunCtx): Handlers<RestoreStep, RunCtx> {
                 return {ok: true};
             },
         }),
-        // W-TR (ADR-007 A16): engine integrity check of a data-only test restore; the counts (never output) are kept on the run row
-        integrity: (c) => taskStep(c, {
-            step: "integrity", manifest: true,
-            input: (m) => ({type: STEP_TASK_TYPE.integrity, ...header, ...withManifest(m)}),
-            check: async (result) => {
-                const counts = engineCheckCount(c.plan);
-                const chk = checkVerify(result, counts.checkable);
-                if (!chk.ok) return chk;
-                const integrity = {checked: counts.checkable, failed: 0, not_supported: counts.notSupported};
+        // W-TR (ADR-007 A16): engine integrity check of a data-only test restore; the counts (never output) are kept on the run row.
+        // D6 (#164): staged volume archives are scanned for SQLite files when the agent reports VOLUME_SCAN_CAPABILITY. What was asked is decided ONCE, when the task is
+        // enqueued, and recorded with the task row; every later tick reads that record, never the (changeable) capabilities.
+        integrity: async (c) => {
+            const counts = engineCheckCount(c.plan);
+            const vols = volumeScanCount(c.plan);
+            const rows = await journalRows(c.d.db, c.run.id, "integrity");
+            const requested = vols > 0 && (rows.length > 0 ? scanRequested(c.run.integrity) : await agentScansVolumes(c.d.db, c.plan.target.agent_id));
+            const unavailable = vols > 0 && !requested ? vols : 0;
+            if (rows.length === 0 && counts.checkable === 0 && unavailable > 0) {
+                // only volume archives, and this agent cannot scan them: nothing to ask; say so instead of pretending (the signed checksums were checked at stage)
+                const integrity = summarizeIntegrity({checked: 0, notSupported: counts.notSupported}, null, unavailable);
                 await c.d.db.update(forkRestoreRun).set({integrity, updatedAt: c.now}).where(eq(forkRestoreRun.id, c.run.id));
                 c.run = {...c.run, integrity};
-                return chk;
-            },
-        }),
+                return done();
+            }
+            return taskStep(c, {
+                step: "integrity", manifest: true,
+                input: (m) => ({type: STEP_TASK_TYPE.integrity, ...header, ...withManifest(m), ...(requested ? {volumeScan: true} : {})}),
+                afterInsert: requested ? async (tx) => { await tx.update(forkRestoreRun).set({integrity: {volume_scan_requested: true}, updatedAt: c.now}).where(eq(forkRestoreRun.id, c.run.id)); } : undefined,
+                check: async (result) => {
+                    const chk = checkVerify(result, counts.checkable, requested ? vols : 0);
+                    if (!chk.ok) return chk;
+                    const integrity = summarizeIntegrity({checked: counts.checkable, notSupported: counts.notSupported}, requested ? volumeScanOf(result) : null, unavailable);
+                    await c.d.db.update(forkRestoreRun).set({integrity, updatedAt: c.now}).where(eq(forkRestoreRun.id, c.run.id));
+                    c.run = {...c.run, integrity};
+                    return chk;
+                },
+                onFailed: async (result) => {
+                    const f = volumeFailureOf(result);
+                    if (!f) return;
+                    const integrity = failedIntegrity(counts.notSupported, f);
+                    await c.d.db.update(forkRestoreRun).set({integrity, updatedAt: c.now}).where(eq(forkRestoreRun.id, c.run.id));
+                    c.run = {...c.run, integrity};
+                },
+            });
+        },
         check_services: async (c) => {
             const row = await latestRender(c.d.db, {restoreId: c.run.id, agentId: c.plan.target.agent_id});
             if (!row) return fail("render_missing");

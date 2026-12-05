@@ -117,7 +117,9 @@ describe("W-TR integrity step + checkVerify", () => {
     it("test restore with sqlite ⇒ integrity; files only ⇒ none; purpose restore never gets it", () => {
         const sqlite = planRestore(kumaInput((i) => { i.purpose = "test_restore"; i.target.environments = testEnv; })).plan;
         expect(deriveSteps(sqlite).at(-1)).toBe("integrity");
-        expect(deriveSteps(testPlan((i) => { i.artifacts = i.artifacts.slice(0, 2); }))).toEqual(["verify_manifest", "probe", "stage", "apply"]);
+        expect(deriveSteps(testPlan((i) => { i.artifacts = i.artifacts.slice(0, 1); }))).toEqual(["verify_manifest", "probe", "stage", "apply"]);
+        // D6 (#164): a staged volume archive (compose + volume, no database) now also gets the step: the agent scans it for SQLite files, or the run says it could not
+        expect(deriveSteps(testPlan((i) => { i.artifacts = i.artifacts.slice(0, 2); }))).toEqual(["verify_manifest", "probe", "stage", "apply", "integrity"]);
         expect(deriveSteps(planOf())).not.toContain("integrity");
     });
     it("checkVerify: exactly the expected number of ok checks", () => {

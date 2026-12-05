@@ -69,7 +69,7 @@ describe("W-TR scheduled data-only test restore", () => {
         expect(row.scheduled_for).not.toBeNull();
         const r = await settle(d, w, row.id);
         expect(r).toMatchObject({state: "succeeded", verification: "data_verified", wipe_state: "verified", reason: null});
-        expect(r.integrity).toEqual({checked: 1, failed: 0, not_supported: 0});
+        expect(r.integrity).toEqual({checked: 1, failed: 0, not_supported: 0, volumes_unavailable: 1}); // D6: the plan has a volume archive and this agent (no volume-scan capability) cannot scan it: said, not hidden
         expect((r.steps as {name: string; status: string}[]).map((s) => `${s.name}:${s.status}`)).toEqual(["verify_manifest:done", "probe:done", "stage:done", "apply:done", "integrity:done"]);
         expect((await h.journal(row.id)).map((x) => x.step)).toEqual(["probe", "stage", "apply", "integrity", "wipe", "wipe_check"]);
         expect((await h.q("select action, redacted_details from fork_audit_event where action='fork.test_restore.wipe' and resource_id=$1", [row.id]))[0].redacted_details).toMatchObject({workspaceState: "absent", removedWorkspace: false});

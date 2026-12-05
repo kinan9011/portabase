@@ -48,10 +48,20 @@ export const ApplyPayload = RestoreHeader.extend({
     unpack: z.array(z.strictObject({index, service})).max(100),
 });
 
-/** W-TR (ADR-007 A16): engine integrity checks over staged artifacts of a TEST plan. `index` = artifact index into the manifest. */
+/**
+ * W-TR (ADR-007 A16): engine integrity checks over staged artifacts of a TEST plan. `index` = artifact index into the manifest.
+ * D6 (#164): optional `volumes` = manifest indexes of staged VOLUME archives the agent scans for SQLite files. Optional, not defaulted: the builder omits the key unless a scan is requested,
+ * so every existing payload stays byte-identical and an agent without the feature never sees an unknown key. At least one of `checks` / `volumes` is non-empty; all indexes are distinct.
+ */
 export const VerifyPayload = RestoreHeader.extend({
     manifest_sha256: hex64,
-    checks: z.array(z.strictObject({index, engine: z.enum(["sqlite", "postgresql"])})).min(1).max(100),
+    checks: z.array(z.strictObject({index, engine: z.enum(["sqlite", "postgresql"])})).max(100),
+    volumes: z.array(index).max(100).optional(),
+}).superRefine((p, ctx) => {
+    const vols = p.volumes ?? [];
+    // duplicate CHECK indexes stay schema-valid (cross-language vector `verify_duplicate_index`: only the agent refuses them, at run time); volume indexes are new, so they are strict
+    const overlap = vols.some((v) => p.checks.some((c) => c.index === v));
+    if (p.checks.length + vols.length < 1 || p.checks.length + vols.length > 100 || new Set(vols).size !== vols.length || overlap) ctx.addIssue({code: "custom", message: "checks/volumes"});
 });
 
 export const CleanupPayload = RestoreHeader.extend({workspace_remove: z.boolean(), volumes: z.boolean(), networks: z.boolean(), containers: z.boolean()});

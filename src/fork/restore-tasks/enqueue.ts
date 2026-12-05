@@ -7,7 +7,7 @@ import {loadTaskKey} from "@/fork/agent-channel/admin";
 import {chEnv, chNow, type ChannelDeps} from "@/fork/agent-channel/deps";
 import {insertSignedTask, validatePayload} from "@/fork/agent-channel/tasks";
 import {checkChannelTransport} from "@/fork/agent-channel/transport-policy";
-import {MAX_PAYLOAD_BYTES, TASK_REQUIRES, capabilitiesStale, type TaskType} from "@/fork/agent-channel/vocab";
+import {MAX_PAYLOAD_BYTES, TASK_REQUIRES, VOLUME_SCAN_CAPABILITY, capabilitiesStale, type TaskType} from "@/fork/agent-channel/vocab";
 import {forkAgentEnrollment} from "@/fork/db/schema/agent-channel";
 import {forkRecoveryPointArtifact} from "@/fork/db/schema/recovery";
 import {forkRestoreOverride} from "@/fork/db/schema/restore-override";
@@ -67,7 +67,7 @@ const RestoreEnqueueInput = z.discriminatedUnion("type", [
     z.strictObject({type: z.literal("restore_probe"), agentId: uuid, workspace: z.string().max(1024).optional()}),
     z.strictObject({type: z.literal("restore_stage"), ...Plan, manifest: Manifest}),
     z.strictObject({type: z.literal("restore_apply"), ...Plan, manifest: Manifest}),
-    z.strictObject({type: z.literal("restore_verify"), ...Plan, manifest: Manifest}), // W-TR (ADR-007 A16)
+    z.strictObject({type: z.literal("restore_verify"), ...Plan, manifest: Manifest, volumeScan: z.boolean().optional()}), // W-TR (ADR-007 A16); D6 (#164): `volumeScan` = scan the volume archives (the caller checked the capability, enqueue checks it again)
     z.strictObject({type: z.literal("compose_render"), ...Plan, manifest: Manifest, overrides: Overrides}),
     z.strictObject({type: z.enum(["restore_db", "compose_up"]), ...Plan, manifest: Manifest, approval: z.unknown().nullable(), overrides: Overrides}),
     z.strictObject({type: z.literal("restore_cleanup"), ...Plan, cleanup: z.strictObject({workspace: z.boolean(), volumes: z.boolean(), networks: z.boolean(), containers: z.boolean()})}),
@@ -118,6 +118,7 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
     let plaintext: Buffer;
     let restoreId = "";
     let extra: Record<string, unknown> = {};
+    let volumeScan = false; // D6: the built `restore_verify` payload carries `volumes`: the agent must report VOLUME_SCAN_CAPABILITY
     let stored: ResolvedOverrides | null = null; // W16b: the stored override set of this plan (server-side resolve helper only)
     if (input.type === "restore_probe") {
         plaintext = Buffer.from(JSON.stringify(buildProbePayload(input.workspace)), "utf8");
@@ -178,7 +179,9 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
                 } else if (input.type === "restore_apply") {
                     plaintext = Buffer.from(JSON.stringify(buildApplyPayload(withIndex, rm.sha256)), "utf8");
                 } else if (input.type === "restore_verify") {
-                    plaintext = Buffer.from(JSON.stringify(buildVerifyPayload(withIndex, rm.sha256)), "utf8");
+                    const vp = buildVerifyPayload(withIndex, rm.sha256, {volumeScan: input.volumeScan === true, volumeIndexes: rm.volumeIndexes});
+                    plaintext = Buffer.from(JSON.stringify(vp), "utf8");
+                    if (vp.volumes) { volumeScan = true; extra = {volumes: vp.volumes.length}; } // a count only: never an index list or a path in the audit
                 } else {
                     const urls = new Map<number, string>();
                     for (const ix of artifactIndexes(withIndex)) {
@@ -219,7 +222,7 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
             if (!e || e.revokedAt) return deny("not_enrolled", {}, {}, tx);
             if (!e.enabled) return deny("agent_disabled", {}, {}, tx);
             if (capabilitiesStale(e.capabilitiesSeenAt, now)) return deny("capabilities_stale", {seenAt: e.capabilitiesSeenAt?.toISOString()}, {}, tx); // #156: never sign a task the agent will not run
-            const requires = [...TASK_REQUIRES[type]];
+            const requires = [...TASK_REQUIRES[type], ...(volumeScan ? [VOLUME_SCAN_CAPABILITY] : [])]; // D6: an older agent rejects the unknown `volumes` key (or would look like a pass): never sign it for one
             if (!requires.every((c) => e.capabilities.includes(c))) return deny("capability_missing", {requires}, {}, tx);
             const taskKey = await loadTaskKey(d, e);
             const t = await insertSignedTask(tx, {e, agentName: a.name, type, plaintext, targetAgentId, actorUserId: p.userId, signing, kid, taskKey, now, ttlMs});
@@ -260,7 +263,7 @@ export function approvalsOf(row: PlanRow): ApprovalKind[] {
 }
 
 type ArtRow = typeof forkRecoveryPointArtifact.$inferSelect;
-type ResolvedManifest = {sha256: string; indexOf: Map<string, number>; byIndex: Map<number, ArtRow>};
+type ResolvedManifest = {sha256: string; indexOf: Map<string, number>; byIndex: Map<number, ArtRow>; /** manifest indexes the agent classifies as a volume archive (`manifest::role`) */ volumeIndexes: Set<number>};
 
 /**
  * Verify the caller-supplied signed manifest exactly as a verifier would (trust anchors, canonical form, stack/RP/sequence binding) AND against the
@@ -277,6 +280,7 @@ export async function resolveManifest(d: RestoreTaskDeps, plan: RestorePlanV1, m
     const byId = new Map(rows.map((r) => [r.id, r]));
     const indexOf = new Map<string, number>();
     const byIndex = new Map<number, ArtRow>();
+    const volumeIndexes = new Set<number>();
     for (const act of plan.actions) {
         if (act.op === "skip") continue;
         const id = act.artifact_ids[0];
@@ -290,6 +294,7 @@ export async function resolveManifest(d: RestoreTaskDeps, plan: RestorePlanV1, m
         if (ma.plaintext_sha256 !== (act.expect.plaintext_sha256 ?? ma.plaintext_sha256) || ma.plaintext_size !== (act.expect.plaintext_size ?? ma.plaintext_size)) return {code: "manifest_mismatch", detail: "expect"};
         indexOf.set(id, hits[0]);
         byIndex.set(hits[0], r);
+        if (ma.engine === "docker-volume" || ma.source_name.startsWith("volume_")) volumeIndexes.add(hits[0]);
     }
-    return {sha256: sha, indexOf, byIndex};
+    return {sha256: sha, indexOf, byIndex, volumeIndexes};
 }

@@ -28,6 +28,11 @@ export const QUIESCE_TASK_TYPES = ["quiesce", "quiesce_start"] as const;
 export const TEST_RESTORE_CAPABILITY = "test-restore.v1";
 export const TEST_RESTORE_TASK_TYPES = ["restore_verify"] as const;
 /**
+ * D6 (#164): an agent that engine-checks SQLite files inside volume archives (`restore_verify.volumes`). NOT part of `TASK_REQUIRES` (the signed envelope and the shared vectors stay
+ * unchanged): the payload carries `volumes` only when the target reports this capability next to `test-restore.v1`, because an older agent rejects the unknown key.
+ */
+export const VOLUME_SCAN_CAPABILITY = "test-restore.volume-scan.v1";
+/**
  * W21 (ADR-008): the mirror RUNNER role. `runner.v1` is reported only by an agent started with `FORK_HOST_ROLE=runner`; a runner reports none of the restore / compose / quiesce capabilities.
  * `runner_probe` (egress isolation probe) is targeted, never public, never maint: only `src/fork/runner/enqueue.ts` builds it. W22a adds the `mirror_*` types below.
  */
@@ -63,7 +68,7 @@ export const PIN_PEM_MAX = 4096;
 export const KID_RE = /^[0-9a-f]{12}$/;
 
 /** Capabilities a fork agent may report (ADR-007 D6). Unknown strings that match the grammar are stored but never satisfy a `requires`. */
-export const KNOWN_CAPABILITIES = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "compose.render.v1", "restore.target.v1", "quiesce.v1", "sweep.v1", "test-restore.v1", "runner.v1", "mirror.v1"] as const;
+export const KNOWN_CAPABILITIES = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "compose.render.v1", "restore.target.v1", "quiesce.v1", "sweep.v1", "test-restore.v1", "test-restore.volume-scan.v1", "runner.v1", "mirror.v1"] as const;
 export const CAPABILITY_RE = /^[a-z][a-z0-9-]{0,31}(\.[a-z][a-z0-9-]{0,31})*\.v[0-9]{1,2}$/;
 export const MAX_CAPABILITIES = 32;
 
