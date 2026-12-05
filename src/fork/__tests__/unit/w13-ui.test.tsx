@@ -284,7 +284,7 @@ describe("Schedule editor (system admin only, locked with a visible reason)", ()
         expect(arg.retention.keep_last).toBe(9);
         await waitFor(() => expect(screen.getByTestId("job-status").textContent).toBe(SCHEDULE_EDIT.saved));
         expect(refresh).toHaveBeenCalled();
-    });
+    }, 30_000); // axe over the open form takes ~3-5 s locally, > 5 s on a loaded CI runner
 
     it("a refusal is shown as the server said it; nothing is claimed saved", async () => {
         update.mockResolvedValue({data: {ok: false, code: "locked", message: "Fork configuration is locked (self-check-failed); fix the cause first."}});
