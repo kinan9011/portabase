@@ -1,5 +1,5 @@
 # Disposable Portabase dashboard + Postgres + MinIO for the fork lab (W02). Lab only: all ports 127.0.0.1.
-# The dashboard image is the upstream release the fork is based on (fork base 1.36.3): W02 writes no dashboard code.
+# The dashboard image is the upstream release the fork is based on (fork base 1.37.1): W02 writes no dashboard code.
 name: forklab-portabase
 services:
   db:
@@ -41,7 +41,7 @@ services:
         aliases: [forklab-minio]
 
   dashboard:
-    image: ghcr.io/portabase/portabase:1.36.3@sha256:c158d61816721c0e572dceda14f6af4e08cc2b61d71bed6a672df09871064dda
+    image: ghcr.io/portabase/portabase:1.37.1@sha256:9ce9755cd6205c77a4137615ed3cca647ce623ae802aad1a0c8d125718c04ab9
     depends_on:
       db: {condition: service_healthy}
     environment:
