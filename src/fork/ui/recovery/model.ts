@@ -21,6 +21,8 @@ export type PlanUi = {
     rp: RestorePlanView["rp"]; target: RestorePlanView["target"]; stackId: string; targetAgentId: string; totals: RestorePlanView["totals"];
     actions: PlanAction[]; preconditions: RestorePlanView["preconditions"]; approvalsRequired: RestorePlanView["approvalsRequired"]; approvalsGiven: RestorePlanView["approvalsGiven"];
     secrets: {service: string; key: string}[]; decisions: RestorePlanView["decisions"]; composeFindings: {rule_id: string; service: string}[]; blockers: string[];
+    /** #141: the machine facts the plan was made with; absent / null = nothing was checked (the deferred wording stays). */
+    hostFacts?: RestorePlanView["hostFacts"];
 };
 
 /** Keeps per action only what the screens show. Drops `source.original_path`, `destination.path`, `artifact_ids`, `expect`, `resource_key` (host paths and backup internals never reach client code). */
@@ -34,6 +36,7 @@ export function toPlanUi(v: RestorePlanView): PlanUi {
         })),
         preconditions: v.preconditions, approvalsRequired: v.approvalsRequired, approvalsGiven: v.approvalsGiven,
         secrets: v.secrets.map((s) => ({service: s.service, key: s.key})), decisions: v.decisions, composeFindings: v.composeFindings.map((f) => ({rule_id: f.rule_id, service: f.service})), blockers: [...v.blockers],
+        hostFacts: v.hostFacts ?? null,
     };
 }
 

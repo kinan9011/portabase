@@ -115,6 +115,7 @@ export const RECOVERY = {
             capability_missing: "The Portabase agent on this machine cannot restore.",
         } as const,
         folderRequired: "Choose the folder on the machine for the restored app.",
+        checking: "Checking the machine…",
     },
     plan: {
         list: COPY_DECK["plan.list"], what: COPY_DECK["plan.what"], values: COPY_DECK["plan.values"],
@@ -130,6 +131,17 @@ export const RECOVERY = {
         continue: "Continue", fixBackup: "Choose another backup", fixMachine: "Choose another machine", useName: (n: string) => `Use the name ${n}`,
         valuesRateLimited: "Values could not be loaded right now. Wait a minute and reload.", valuesLocked: "Configuration is locked, so values cannot be changed now.",
         blockedGo: "This plan has items that must be fixed first.",
+        // #141: the agent's host facts the plan was made with. Free space covers the restore folders only (downloaded files), NEVER Docker volumes.
+        checked: {
+            title: (machine: string) => `What Portabase checked on ${machine}`,
+            when: (seconds: number) => (seconds < 60 ? "checked just before this plan was made" : `checked ${Math.floor(seconds / 60)} min before this plan was made`),
+            arch: (arch: string, when: string) => `Machine type: ${arch} (${when})`,
+            disk: (size: string) => `Free space for downloaded files: ${size} (volumes not included)`,
+            diskNote: "Space for Docker volumes was not checked. The machine checks free space again when the restore runs.",
+            images: "App images already on this machine:",
+            image: (ref: string, platforms: string) => `${ref} (${platforms})`,
+            snapshot: (when: string) => `Read from the machine (${when}). This can change before the restore runs.`,
+        },
     },
     item: {
         blocked: COPY_DECK["item.blocked"], needsConfirm: COPY_DECK["item.needsConfirm"], approved: COPY_DECK["item.approved"], willAsk: COPY_DECK["item.willAsk"],

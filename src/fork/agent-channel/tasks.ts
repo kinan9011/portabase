@@ -16,7 +16,7 @@ import {signEnvelope, type Envelope} from "./envelope";
 import {encryptPayload, payloadSha256} from "./payload";
 import {checkChannelTransport} from "./transport-policy";
 import {MIRROR_AGENT_CODES, RESTORE_REASONS} from "@/fork/restore-tasks/codes";
-import {ApplyPayload, CleanupPayload, DbPayload, ProbePayload, RenderPayload, SettleProbePayload, SettleProbeResult, StagePayload, UpPayload, VerifyPayload} from "@/fork/restore-tasks/payload-schema";
+import {ApplyPayload, CleanupPayload, DbPayload, HostFactsPayload, HostFactsResult, ProbePayload, RenderPayload, SettleProbePayload, SettleProbeResult, StagePayload, UpPayload, VerifyPayload} from "@/fork/restore-tasks/payload-schema";
 import {CAPABILITY_RE, KID_RE, MAX_CAPABILITIES, MAX_PAYLOAD_BYTES, MAX_PINS, MAX_RESULT_BYTES, NOOP_ECHO_RE, PIN_PEM_MAX, PUBLIC_TASK_TYPES, TARGETED_TASK_TYPES, TASK_REQUIRES, type TaskType} from "./vocab";
 import {redactDetails} from "@/fork/audit";
 import {RunnerProbePayload} from "@/fork/runner/payload-schema";
@@ -51,6 +51,7 @@ const PAYLOAD_SCHEMAS: Record<TaskType, z.ZodType> = {
     quiesce: QuiescePayloadSchema, quiesce_start: QuiesceStartPayloadSchema,
     restore_verify: VerifyPayload,
     restore_settle_probe: SettleProbePayload,
+    restore_host_facts: HostFactsPayload,
     runner_probe: RunnerProbePayload,
     mirror_probe: MirrorProbePayload, mirror_stage: MirrorStagePayload, mirror_apply: MirrorApplyPayload, mirror_render: MirrorRenderPayload, mirror_finalize: MirrorFinalizePayload,
     mirror_db: MirrorDbPayload, mirror_up: MirrorUpPayload, mirror_check: MirrorCheckPayload, mirror_wipe: MirrorWipePayload, mirror_stop: MirrorStopPayload, mirror_route: MirrorRoutePayload,
@@ -244,7 +245,9 @@ export async function submitResult(db: ForkDb, e: Enrollment, a: {taskId: string
         if (!["leased", "running"].includes(t.status) || t.leaseId !== b.lease_id) return {ok: false as const, status: 409 as const, code: "lease_mismatch" as const};
         // #149: `redactDetails` keeps 50 array items, a probe may carry 64 services. A SUCCEEDED probe result that passes its closed schema (enums, ints, regex-checked names: nothing to
         // redact) is stored in that parsed form; anything else keeps the redacted form and the orchestrator then treats it as malformed.
-        const probe = t.type === "restore_settle_probe" && b.status === "succeeded" && !b.reason ? SettleProbeResult.safeParse(b.result) : null;
+        // #141: the same for host facts (64 refs, and the 8 KiB detail cap would cut them): stored in the parsed closed form or not at all trusted by the planner.
+        const closed = t.type === "restore_settle_probe" ? SettleProbeResult : t.type === "restore_host_facts" ? HostFactsResult : null;
+        const probe = closed && b.status === "succeeded" && !b.reason ? closed.safeParse(b.result) : null;
         await tx.update(forkAgentTask).set({status: b.status, result: probe?.success ? probe.data : result, finishedAt: now, leaseId: null, leaseUntil: null, payloadEnc: null}).where(eq(forkAgentTask.id, t.id));
         // bookkeeping of the REPORTING agent's own enrolment row only; nothing is executed because of a result (ADR-007 A11)
         if ((t.type === "pin_add" || t.type === "pin_revoke") && b.status === "succeeded") {

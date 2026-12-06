@@ -136,3 +136,28 @@ export function settleAllUp(result: unknown, project: string, expected: readonly
     }
     return true;
 }
+
+/**
+ * #141 (D10): `restore_host_facts`. NO restore header (the facts are read before a plan exists). The image reference grammar is the agent's `is_image_ref` byte for byte:
+ * 1..=512 bytes of `[A-Za-z0-9._/:@-]`, the first alphanumeric, no `..`, no `//` (a reference becomes a Docker API path segment). One bad reference fails the whole task on
+ * the agent, so the dashboard filters references with this grammar and never asks for the others (their platforms stay unknown).
+ */
+export const HOST_FACTS_MAX_IMAGES = 64;
+const IMAGE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$/;
+export const isImageRef = (s: string): boolean => IMAGE_REF_RE.test(s) && !s.includes("..") && !s.includes("//");
+const imageRef = z.string().refine(isImageRef, "image reference");
+export const HostFactsPayload = z.strictObject({v: z.literal(1), images: z.array(imageRef).max(HOST_FACTS_MAX_IMAGES).refine(distinct, "duplicate image")});
+/** The Docker architecture names the agent may report for a LOCAL image (`host_facts.rs` ARCHES); `arch` itself is only one of the two release targets. */
+export const IMAGE_ARCHES = ["amd64", "arm64", "arm", "386", "ppc64le", "s390x", "riscv64"] as const;
+/** The agent's result of a SUCCEEDED host-facts task: closed shape, every key always present. `platforms` is non-null exactly when `present`; `free_disk_bytes` is null exactly when a reason is given. */
+export const HostFactsResult = z.strictObject({
+    arch: z.enum(["amd64", "arm64"]).nullable(),
+    free_disk_bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+    free_disk_reason: z.literal("statvfs_failed").nullable(),
+    images: z.array(z.strictObject({
+        ref: imageRef,
+        state: z.enum(["present", "absent", "platform_unknown", "docker_unavailable"]),
+        platforms: z.array(z.enum(IMAGE_ARCHES)).min(1).max(IMAGE_ARCHES.length).refine(distinct, "duplicate platform").nullable(),
+    }).refine((i) => (i.state === "present") === (i.platforms !== null), "platforms only when present")).max(HOST_FACTS_MAX_IMAGES).refine((a) => distinct(a.map((i) => i.ref)), "duplicate image"),
+}).refine((r) => (r.free_disk_bytes === null) === (r.free_disk_reason !== null), "free_disk_reason only when free_disk_bytes is null");
+export type HostFactsResult = z.infer<typeof HostFactsResult>;

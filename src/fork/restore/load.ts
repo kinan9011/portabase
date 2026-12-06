@@ -1,10 +1,11 @@
 import {createHash} from "node:crypto";
-import {and, eq, sql} from "drizzle-orm";
+import {and, desc, eq, gte, lte, sql} from "drizzle-orm";
 import type {ForkPrincipal} from "@/fork/acl";
 import {canonicalJson} from "@/fork/canonical";
 import type {ForkDb} from "@/fork/db/handle";
 import {forkArcaneEnvironment} from "@/fork/db/schema/arcane";
-import {forkAgentEnrollment} from "@/fork/db/schema/agent-channel";
+import {forkAgentEnrollment, forkAgentTask} from "@/fork/db/schema/agent-channel";
+import {HostFactsResult} from "@/fork/restore-tasks/payload-schema";
 import {forkRecoveryPoint, forkRecoveryPointArtifact} from "@/fork/db/schema/recovery";
 import {forkStack, forkStackInventory, forkStackPolicy, forkStackSource} from "@/fork/db/schema/stack";
 import {contentHash, parseInventoryStrict, type StackInventoryV1} from "@/fork/inventory/schema";
@@ -21,8 +22,8 @@ import {PLAN_VERSION, PLANNER_RULESET, type RestoreMode, type RestorePurpose} fr
  * DB-only input loader of the restore planner (W16). Reads NON-SECRET columns only, never storage, never the network, never a key:
  * recovery point + artifact facts, the stack's pinned inventory, the non-secret subset of the stack policy selection (sqlite file paths,
  * manual source paths — NEVER the upstream `databases` row, which may hold a password), the target agent's enrolment, and the target
- * environments' last-known facts (latest inventory of each stack they hold). Arch / free disk / image platforms are unknowable on the
- * dashboard (D-W16-8): always `null`.
+ * environments' last-known facts (latest inventory of each stack they hold). Arch / free disk / image platforms (D-W16-8) come only from the agent's
+ * `restore_host_facts` result (#141, `hostFacts` option); without one they stay `null`, so those checks stay honestly deferred to the agent.
  */
 export const TARGET_FACTS_MAX_AGE_HOURS = 24;
 const RP_VERIFIED = RP_STATUSES[2];
@@ -49,6 +50,36 @@ export function nonSecretSelection(raw: unknown): {sqlite: Record<string, string
     return {sqlite, manual, placement};
 }
 
+/**
+ * #141: newest usable host-facts answer at plan creation. The wizard asks right before planning, so seconds is normal; 10 min tolerates the slowest agent poll (300 s)
+ * plus the agent's 2 min deadline. Older answers are more likely wrong about free space and the local image store. Once used, the plan pins the task (no age limit then).
+ */
+export const HOST_FACTS_MAX_AGE_MS = 10 * 60_000;
+/** `latest`: plan creation (newest SUCCEEDED answer of the target's CURRENT enrolment within `maxAgeMs`). `pinned`: freshness re-check (exactly the task the plan used). */
+export type HostFactsSelect = {latest: {maxAgeMs: number}} | {pinned: string};
+type HostFacts = {source: {task_id: string; checked_at: string}; arch: string | null; free_disk_bytes: number | null; image_platforms: Record<string, string[]>};
+
+/**
+ * #141: the facts of ONE host-facts task, or `null` (= today's behaviour: every fact unknown). Only the newest candidate is considered (no fallback to an older one). The result
+ * must parse the closed schema AND its echoed references must be exactly the signed payload (`payload_sha256` binds them: the encrypted payload is purged once final).
+ * Only `present` images give platforms; absent / platform_unknown / docker_unavailable stay out, so they never make the arch check met or blocked.
+ */
+export async function loadHostFacts(db: ForkDb, a: {agentId: string; enrollId: string; now: Date; select: HostFactsSelect}): Promise<HostFacts | null> {
+    const base = [eq(forkAgentTask.agentId, a.agentId), eq(forkAgentTask.enrollId, a.enrollId), eq(forkAgentTask.type, "restore_host_facts"), eq(forkAgentTask.status, "succeeded")];
+    const where = "pinned" in a.select ? and(...base, eq(forkAgentTask.id, a.select.pinned))
+        : and(...base, gte(forkAgentTask.finishedAt, new Date(a.now.getTime() - a.select.latest.maxAgeMs)), lte(forkAgentTask.finishedAt, a.now));
+    const [t] = await db.select({id: forkAgentTask.id, result: forkAgentTask.result, finishedAt: forkAgentTask.finishedAt, payloadSha256: forkAgentTask.payloadSha256})
+        .from(forkAgentTask).where(where).orderBy(desc(forkAgentTask.finishedAt), desc(forkAgentTask.seq)).limit(1); // same instant: the later-signed task (seq is monotonic per enrolment)
+    if (!t?.finishedAt) return null;
+    const r = HostFactsResult.safeParse(t.result);
+    if (!r.success) return null;
+    const asked = createHash("sha256").update(JSON.stringify({v: 1, images: r.data.images.map((i) => i.ref)}), "utf8").digest("hex");
+    if (asked !== t.payloadSha256) return null;
+    const image_platforms: Record<string, string[]> = {};
+    for (const i of r.data.images) if (i.state === "present" && i.platforms) image_platforms[i.ref] = [...i.platforms];
+    return {source: {task_id: t.id, checked_at: t.finishedAt.toISOString()}, arch: r.data.arch, free_disk_bytes: r.data.free_disk_bytes, image_platforms};
+}
+
 export type LoadRequest = {rpId: string; targetAgentId: string; purpose: RestorePurpose; mode: RestoreMode; mappings: MappingsV1};
 export type LoadResult =
     | {ok: true; input: PlanInputV1; organizationId: string; stackId: string}
@@ -58,7 +89,7 @@ function parseInv(raw: unknown): StackInventoryV1 | null {
     try { return parseInventoryStrict(raw); } catch { return null; }
 }
 
-export async function loadPlanInput(db: ForkDb, req: LoadRequest, o: {principal: ForkPrincipal | null; organizationId: string; now: Date; factsMaxAgeHours?: number; skipAgentAcl?: boolean; ignoreProject?: string}): Promise<LoadResult> {
+export async function loadPlanInput(db: ForkDb, req: LoadRequest, o: {principal: ForkPrincipal | null; organizationId: string; now: Date; factsMaxAgeHours?: number; skipAgentAcl?: boolean; ignoreProject?: string; hostFacts?: HostFactsSelect}): Promise<LoadResult> {
     const [rp] = await db.select().from(forkRecoveryPoint).where(eq(forkRecoveryPoint.id, req.rpId));
     if (!rp) return {ok: false, code: "not_found"};
     const [stack] = await db.select().from(forkStack).where(eq(forkStack.id, rp.stackId));
@@ -102,7 +133,9 @@ export async function loadPlanInput(db: ForkDb, req: LoadRequest, o: {principal:
     const {sqlite, manual, placement} = nonSecretSelection(policy?.selection);
 
     // target: enrolment, environments, last-known facts
-    const [enr] = await db.select({enabled: forkAgentEnrollment.enabled, revokedAt: forkAgentEnrollment.revokedAt, capabilities: forkAgentEnrollment.capabilities}).from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, agentRow.id));
+    const [enr] = await db.select({enabled: forkAgentEnrollment.enabled, revokedAt: forkAgentEnrollment.revokedAt, capabilities: forkAgentEnrollment.capabilities, enrollId: forkAgentEnrollment.enrollId}).from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, agentRow.id));
+    // #141: bound to the CURRENT enrolment (a re-enrolled agent may be another machine)
+    const hf = enr && o.hostFacts ? await loadHostFacts(db, {agentId: agentRow.id, enrollId: enr.enrollId, now: o.now, select: o.hostFacts}) : null;
     const envs = await db.select().from(forkArcaneEnvironment).where(eq(forkArcaneEnvironment.agentId, agentRow.id));
     const maxAgeMs = (o.factsMaxAgeHours ?? TARGET_FACTS_MAX_AGE_HOURS) * 3_600_000;
     const envIds = envs.map((e) => e.id);
@@ -151,8 +184,9 @@ export async function loadPlanInput(db: ForkDb, req: LoadRequest, o: {principal:
             same_environment: stack.environmentId !== null && envIds.includes(stack.environmentId),
             facts: {
                 projects: [...facts.projects], volumes: [...facts.volumes], networks: [...facts.networks], published_ports: [...facts.ports.values()], bind_paths: [...facts.binds],
-                inventory_hashes: [...facts.hashes], arch: null, free_disk_bytes: null, image_platforms: null,
+                inventory_hashes: [...facts.hashes], arch: hf?.arch ?? null, free_disk_bytes: hf?.free_disk_bytes ?? null, image_platforms: hf ? hf.image_platforms : null,
             },
+            ...(hf ? {host_facts: hf.source} : {}),
         },
     });
     if (!parsed.success) return {ok: false, code: "invalid_input"};

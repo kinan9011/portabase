@@ -1,7 +1,8 @@
 import type {Action, RestorePlanV1} from "@/fork/restore/schema";
 import type {ApprovalKind} from "@/fork/restore/vocab";
 import type {z} from "zod";
-import type {ApplyPayload, CleanupPayload, ComposeRef, DbPayload, ProbePayload, RenderPayload, RestoreHeader, SettleProbePayload, StagePayload, UpPayload, VerifyPayload} from "./payload-schema";
+import {HOST_FACTS_MAX_IMAGES, isImageRef} from "./payload-schema";
+import type {ApplyPayload, CleanupPayload, ComposeRef, DbPayload, HostFactsPayload, ProbePayload, RenderPayload, RestoreHeader, SettleProbePayload, StagePayload, UpPayload, VerifyPayload} from "./payload-schema";
 
 /**
  * Pure payload builders of the W17-i restore tasks (plan-W17 §4.0, §4.1 i-2): a verified plan in, a strict payload out. NO I/O, no clock, no env, no DB
@@ -221,4 +222,9 @@ export function buildUpPayload(i: BuildInput, manifestSha256: string, ref: z.inf
 export function buildSettlePayload(i: BuildInput, o: {settleSeconds: number; expectedServices?: readonly string[]}): z.infer<typeof SettleProbePayload> {
     if (!live(i.plan).some((a) => a.kind === "compose_up")) throw new BuildError("mode_unsupported");
     return {...buildHeader(i), settle_seconds: o.settleSeconds, ...(o.expectedServices && o.expectedServices.length > 0 ? {expected_services: [...o.expectedServices]} : {})};
+}
+
+/** #141: the host-facts payload: only references the agent's grammar accepts (the others are never asked, so they stay unknown), distinct, sorted, at most 64. */
+export function buildHostFactsPayload(refs: readonly string[]): z.infer<typeof HostFactsPayload> {
+    return {v: 1, images: [...new Set(refs.filter(isImageRef))].sort().slice(0, HOST_FACTS_MAX_IMAGES)};
 }

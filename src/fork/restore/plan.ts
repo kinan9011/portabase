@@ -440,7 +440,10 @@ export function planRestore(raw: PlanInputV1): {plan: RestorePlanV1; planHash: s
         plan_version: PLAN_VERSION, ruleset: input.planner.ruleset, deny_rules_sha256: input.planner.deny_rules_sha256, inputs_digest: inputsDigest, purpose, mode,
         rp: {id: rp.id, stack_id: rp.stack_id, stack_name: rp.stack_name, sequence: rp.sequence, manifest_sha256: rp.manifest_sha256, manifest_sig_kid: rp.manifest_sig_kid, verified_at: rp.verified_at, inventory_hash: rp.inventory_hash, consistency_level: rp.consistency_level},
         source: {compose_project: sourceProject, environment_id: stack.environment_id},
-        target: {agent_id: target.agent_id, agent_name: target.agent_name, environment_ids: envs.map((e) => e.id), host_role: hostRole, host_role_source: hostRoleSource, same_environment: target.same_environment, project, restore_root: rootCheck.ok ? rootCheck.root : null},
+        target: {agent_id: target.agent_id, agent_name: target.agent_name, environment_ids: envs.map((e) => e.id), host_role: hostRole, host_role_source: hostRoleSource, same_environment: target.same_environment, project, restore_root: rootCheck.ok ? rootCheck.root : null,
+            // #141: the host facts used, pinned by the plan hash (absent when none were used, so such plans hash exactly as before)
+            ...(target.host_facts ? {host_facts: {...target.host_facts, arch: facts.arch, free_disk_bytes: facts.free_disk_bytes,
+                images_present: Object.entries(facts.image_platforms ?? {}).sort(([a], [b]) => cmp(a, b)).map(([ref, platforms]) => ({ref, platforms}))}} : {})},
         actions,
         preconditions: sortBy([...preconditions.values()], (p) => [PRECONDITIONS.indexOf(p.code)]),
         secrets: sortBy([...secrets.values()], (s) => [s.service, s.key, s.origin]),

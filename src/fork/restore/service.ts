@@ -11,7 +11,7 @@ import {forkEnv, type ForkEnv} from "@/fork/env";
 import {withForkLock} from "@/fork/locks";
 import {assertForkConfigAllowed} from "@/fork/mode";
 import {checkRate} from "@/fork/net/rate-limit";
-import {loadPlanInput} from "./load";
+import {HOST_FACTS_MAX_AGE_MS, loadPlanInput} from "./load";
 import {hashPlan, planRestore, PlannerRefusal} from "./plan";
 import {
     Action, ApprovalRecord, ApproveRequest, CreatePlanRequest, MappingsV1, PlanIdRequest, PrivacyRequest, RestorePlanV1, type CreatePlanRequest as CreateReq,
@@ -75,7 +75,7 @@ export async function createRestorePlan(d: RestoreDeps, raw: unknown): Promise<{
     const rate = (d.rate ?? checkRate)(`${p.userId}:restore-plan`, CREATE_RATE.limit, CREATE_RATE.windowMs, now.getTime());
     if (!rate.ok) { await audit("denied", {reason: "rate_limited"}, g.organizationId); return {ok: false, code: "rate_limited", retryAfterSeconds: rate.retryAfterSeconds}; }
 
-    const loaded = await loadPlanInput(d.db, {rpId: req.rpId, targetAgentId: req.targetAgentId, purpose: req.purpose, mode: req.mode, mappings: req.mappings}, {principal: p, organizationId: g.organizationId, now});
+    const loaded = await loadPlanInput(d.db, {rpId: req.rpId, targetAgentId: req.targetAgentId, purpose: req.purpose, mode: req.mode, mappings: req.mappings}, {principal: p, organizationId: g.organizationId, now, hostFacts: {latest: {maxAgeMs: HOST_FACTS_MAX_AGE_MS}}});
     if (!loaded.ok) { await audit("denied", {reason: loaded.code}, g.organizationId); return {ok: false, code: loaded.code}; }
     let result: ReturnType<typeof planRestore>;
     try {
@@ -120,8 +120,11 @@ export async function checkPlanFresh(d: Pick<RestoreDeps, "db" | "now">, row: Pl
     // W18a D-8: `restore_db` creates this restore's own compose project on the target before `compose_up` is enqueued; while a run of THIS plan is active that project is
     // excluded from the collision facts (otherwise an Arcane sync between the two steps would turn the plan `stale` after data was written). Exact project name only.
     const [active] = await d.db.select({id: forkRestoreRun.id}).from(forkRestoreRun).where(and(eq(forkRestoreRun.planId, row.id), inArray(forkRestoreRun.state, ["running", "awaiting_approval"]))).limit(1);
-    const ignoreProject = active ? RestorePlanV1.safeParse(row.plan).data?.target.project : undefined;
-    const l = await loadPlanInput(d.db, {rpId: row.rpId, targetAgentId: row.targetAgentId, purpose: row.purpose as "restore", mode: row.mode as "new_stack", mappings: m.data}, {principal: null, skipAgentAcl: true, organizationId: row.organizationId, now, ignoreProject});
+    const stored = RestorePlanV1.safeParse(row.plan).data;
+    const ignoreProject = active ? stored?.target.project : undefined;
+    // #141: re-read exactly the host facts the plan pinned (none ⇒ none), so a newer or aged answer never turns a plan stale; a vanished one does (honest)
+    const pinned = stored?.target.host_facts?.task_id;
+    const l = await loadPlanInput(d.db, {rpId: row.rpId, targetAgentId: row.targetAgentId, purpose: row.purpose as "restore", mode: row.mode as "new_stack", mappings: m.data}, {principal: null, skipAgentAcl: true, organizationId: row.organizationId, now, ignoreProject, ...(pinned ? {hostFacts: {pinned}} : {})});
     if (!l.ok) return {fresh: false, code: "stale", reason: l.code};
     try {
         const r = planRestore(l.input);
@@ -226,6 +229,11 @@ export const RestorePlanView = z.strictObject({
     composeFindings: RestorePlanV1.shape.compose_findings,
     composeFindingsBasis: z.string(),
     blockers: z.array(z.string()),
+    /** #141: what the agent reported when the plan was made (no task id). `checkedSecondsBefore` = plan creation − the agent's answer, so the wording stays true later. */
+    hostFacts: z.strictObject({
+        checkedSecondsBefore: z.number().int().min(0), arch: z.string().nullable(), freeDiskBytes: z.number().nullable(),
+        imagesPresent: z.array(z.strictObject({ref: z.string(), platforms: z.array(z.string())})),
+    }).nullable().optional(),
 });
 export type RestorePlanView = z.infer<typeof RestorePlanView>;
 
@@ -244,7 +252,14 @@ export function toRestorePlanView(row: PlanRow, plan: RestorePlanV1, fresh: Fres
         secrets: plan.secrets.filter((s) => s.flagged).map(({service, key, origin, class: c, reason}) => ({service, key, origin, class: c, reason})),
         decisions: plan.decisions.filter((x) => x.flagged).map(({code, subject, suggestion}) => ({code, subject, suggestion})),
         composeFindings: plan.compose_findings, composeFindingsBasis: plan.compose_findings_basis, blockers: plan.blockers,
+        hostFacts: hostFactsView(row.createdAt, plan.target.host_facts),
     });
+}
+
+function hostFactsView(createdAt: Date, h: RestorePlanV1["target"]["host_facts"]): RestorePlanView["hostFacts"] {
+    if (!h) return null;
+    return {checkedSecondsBefore: Math.max(0, Math.floor((createdAt.getTime() - Date.parse(h.checked_at)) / 1000)), arch: h.arch, freeDiskBytes: h.free_disk_bytes,
+        imagesPresent: h.images_present.map((i) => ({ref: i.ref, platforms: [...i.platforms]}))};
 }
 
 export async function getRestorePlanView(d: RestoreDeps, raw: unknown): Promise<{ok: true; view: RestorePlanView} | Refusal> {

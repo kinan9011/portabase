@@ -34,6 +34,12 @@ export const TEST_RESTORE_TASK_TYPES = ["restore_verify"] as const;
 export const SETTLE_PROBE_CAPABILITY = "restore.settle-probe.v1";
 export const SETTLE_TASK_TYPES = ["restore_settle_probe"] as const;
 /**
+ * #141 (D10): READ-ONLY host facts for the restore planner (arch, free space of the agent's allowed roots, platforms of LOCAL images). Part of `TASK_REQUIRES`, targeted,
+ * never public; no restore header (it runs before a plan exists). Only `restore-tasks/enqueue.ts` builds its payload.
+ */
+export const HOST_FACTS_CAPABILITY = "restore.host-facts.v1";
+export const HOST_FACTS_TASK_TYPES = ["restore_host_facts"] as const;
+/**
  * D6 (#164): an agent that engine-checks SQLite files inside volume archives (`restore_verify.volumes`). NOT part of `TASK_REQUIRES` (the signed envelope and the shared vectors stay
  * unchanged): the payload carries `volumes` only when the target reports this capability next to `test-restore.v1`, because an older agent rejects the unknown key.
  */
@@ -50,12 +56,12 @@ export const RUNNER_TASK_TYPES = ["runner_probe"] as const;
  */
 export const MIRROR_CAPABILITY = "mirror.v1";
 export const MIRROR_TASK_TYPES = ["mirror_probe", "mirror_stage", "mirror_apply", "mirror_render", "mirror_finalize", "mirror_db", "mirror_up", "mirror_check", "mirror_wipe", "mirror_stop", "mirror_route"] as const;
-export const TASK_TYPES = ["noop", "pin_add", "pin_revoke", "rotate_credential", ...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES] as const;
+export const TASK_TYPES = ["noop", "pin_add", "pin_revoke", "rotate_credential", ...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...HOST_FACTS_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 export const PUBLIC_TASK_TYPES = ["noop"] as const;
 export const MAINT_TASK_TYPES = ["pin_add", "pin_revoke", "rotate_credential"] as const;
 /** Types whose envelope must name the executing agent in `target_agent_id` (ADR-007 D8b, DD2). The agent enforces the same list. */
-export const TARGETED_TASK_TYPES: readonly TaskType[] = [...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES];
+export const TARGETED_TASK_TYPES: readonly TaskType[] = [...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...HOST_FACTS_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES];
 export const isTargetedType = (t: string): boolean => (TARGETED_TASK_TYPES as readonly string[]).includes(t);
 export const TASK_REQUIRES: Readonly<Record<TaskType, readonly string[]>> = {
     noop: ["noop.v1"], pin_add: [MAINT_CAPABILITY], pin_revoke: [MAINT_CAPABILITY], rotate_credential: [MAINT_CAPABILITY],
@@ -64,6 +70,7 @@ export const TASK_REQUIRES: Readonly<Record<TaskType, readonly string[]>> = {
     quiesce: [QUIESCE_CAPABILITY], quiesce_start: [QUIESCE_CAPABILITY],
     restore_verify: [RESTORE_CAPABILITY, TEST_RESTORE_CAPABILITY],
     restore_settle_probe: [RESTORE_CAPABILITY, COMPOSE_CAPABILITY, SETTLE_PROBE_CAPABILITY],
+    restore_host_facts: [RESTORE_CAPABILITY, HOST_FACTS_CAPABILITY],
     runner_probe: [RUNNER_CAPABILITY],
     mirror_probe: [RUNNER_CAPABILITY, MIRROR_CAPABILITY], mirror_stage: [RUNNER_CAPABILITY, MIRROR_CAPABILITY], mirror_apply: [RUNNER_CAPABILITY, MIRROR_CAPABILITY],
     mirror_render: [RUNNER_CAPABILITY, MIRROR_CAPABILITY], mirror_finalize: [RUNNER_CAPABILITY, MIRROR_CAPABILITY], mirror_db: [RUNNER_CAPABILITY, MIRROR_CAPABILITY],
@@ -75,7 +82,7 @@ export const PIN_PEM_MAX = 4096;
 export const KID_RE = /^[0-9a-f]{12}$/;
 
 /** Capabilities a fork agent may report (ADR-007 D6). Unknown strings that match the grammar are stored but never satisfy a `requires`. */
-export const KNOWN_CAPABILITIES = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "compose.render.v1", "restore.target.v1", "quiesce.v1", "sweep.v1", "test-restore.v1", "test-restore.volume-scan.v1", "restore.settle-probe.v1", "runner.v1", "mirror.v1"] as const;
+export const KNOWN_CAPABILITIES = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "compose.render.v1", "restore.target.v1", "quiesce.v1", "sweep.v1", "test-restore.v1", "test-restore.volume-scan.v1", "restore.settle-probe.v1", "restore.host-facts.v1", "runner.v1", "mirror.v1"] as const;
 export const CAPABILITY_RE = /^[a-z][a-z0-9-]{0,31}(\.[a-z][a-z0-9-]{0,31})*\.v[0-9]{1,2}$/;
 export const MAX_CAPABILITIES = 32;
 

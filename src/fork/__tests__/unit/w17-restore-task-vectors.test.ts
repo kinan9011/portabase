@@ -6,7 +6,7 @@ import {describe, expect, it} from "vitest";
 import {verifyEnvelope, type Envelope} from "@/fork/agent-channel/envelope";
 import {encryptPayload, payloadSha256} from "@/fork/agent-channel/payload";
 import {validatePayload} from "@/fork/agent-channel/tasks";
-import {COMPOSE_TASK_TYPES, MIRROR_CAPABILITY, MIRROR_TASK_TYPES, QUIESCE_TASK_TYPES, RESTORE_TASK_TYPES, RUNNER_CAPABILITY, RUNNER_TASK_TYPES, SETTLE_PROBE_CAPABILITY, SETTLE_TASK_TYPES, SIGN_DOMAIN, TEST_RESTORE_TASK_TYPES, TASK_REQUIRES, TARGETED_TASK_TYPES} from "@/fork/agent-channel/vocab";
+import {COMPOSE_TASK_TYPES, HOST_FACTS_CAPABILITY, HOST_FACTS_TASK_TYPES, MIRROR_CAPABILITY, MIRROR_TASK_TYPES, QUIESCE_TASK_TYPES, RESTORE_TASK_TYPES, RUNNER_CAPABILITY, RUNNER_TASK_TYPES, SETTLE_PROBE_CAPABILITY, SETTLE_TASK_TYPES, SIGN_DOMAIN, TEST_RESTORE_TASK_TYPES, TASK_REQUIRES, TARGETED_TASK_TYPES} from "@/fork/agent-channel/vocab";
 import {canonicalJson} from "@/fork/canonical";
 import {buildManifest} from "@/fork/manifest/build";
 import {signManifest} from "@/fork/manifest/sign";
@@ -53,6 +53,8 @@ const samples = {
     restore_verify: {...header({purpose: "test_restore", mode: "new_stack"}), manifest_sha256: HEX("b"), checks: [{index: 0, engine: "sqlite"}, {index: 1, engine: "postgresql"}]},
     // #149 (D8): read-only settle probe after compose_up. `settle_seconds: 0` so the agent's payload test never waits.
     restore_settle_probe: {...header(), settle_seconds: 0, expected_services: ["web", "db"]},
+    // #141 (D10): read-only host facts; NO restore header (asked before a plan exists). References only: the agent never pulls.
+    restore_host_facts: {v: 1, images: ["ghcr.io/org/app:1.2.3", "postgres:16"]},
     // W21 (ADR-008): runner isolation probe
     // W22a (plan-W22a §3.3): the nine mirror tasks (a runner executes them; workspace = <mirror root>/<project>)
     mirror_probe: {v: 1, workspace: MIRROR_WS},
@@ -69,7 +71,7 @@ const samples = {
     mirror_route: {...mheader(), action: "switch", mirror_id: "88888888-8888-4888-8888-888888888888", route_port: 41500, service: "web", target: 80, http_path: "/"},
     runner_probe: {v: 1, probe_id: "99999999-9999-4999-8999-999999999999", targets_sha256: HEX("d"), timeout_ms: 1500, targets: [{id: "t01", kind: "tcp", host: "10.20.30.40", port: 25}, {id: "t02", kind: "dns_tcp", host: "10.20.30.53", port: 53}, {id: "t03", kind: "dns_name", host: "example.com"}]},
 } as const;
-const ALL_TYPES = [...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES] as const;
+const ALL_TYPES = [...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...HOST_FACTS_TASK_TYPES] as const;
 
 type PCase = {type: string; name: string; payload: unknown; schema_valid: boolean; agent: string};
 function payloadCases(): PCase[] {
@@ -139,6 +141,31 @@ function payloadCases(): PCase[] {
     bad("restore_settle_probe", "settle_expected_not_array", {...s.restore_settle_probe, expected_services: "web"});
     bad("restore_settle_probe", "settle_missing_header_field", (({restore_id: _r, ...rest}) => rest)(s.restore_settle_probe));
     bad("restore_settle_probe", "settle_production_without_approval", {...s.restore_settle_probe, host_role: "production", approvals: []}, true, "approval_missing");
+    // ---- #141 restore_host_facts: strict {v: 1, images}; <= 64 DISTINCT references of the agent's grammar (1..=512 of [A-Za-z0-9._/:@-], first alphanumeric, no "..", no "//") ----
+    const hf = (images: unknown, o: Record<string, unknown> = {}) => ({v: 1, images, ...o});
+    out.push({type: "restore_host_facts", name: "host_facts_empty_images_ok", payload: hf([]), schema_valid: true, agent: "ok"});
+    out.push({type: "restore_host_facts", name: "host_facts_64_refs_512_bytes_ok", payload: hf(Array.from({length: 64}, (_, i) => `r${String(i).padStart(2, "0")}/${"a".repeat(508)}`)), schema_valid: true, agent: "ok"});
+    out.push({type: "restore_host_facts", name: "host_facts_digest_ref_ok", payload: hf([`ghcr.io/org/app:1.2.3@sha256:${HEX("a")}`]), schema_valid: true, agent: "ok"});
+    bad("restore_host_facts", "host_facts_unknown_key", hf(["postgres:16"], {extra: 1}));
+    bad("restore_host_facts", "host_facts_v2", hf(["postgres:16"], {v: 2}));
+    bad("restore_host_facts", "host_facts_v_missing", {images: ["postgres:16"]});
+    bad("restore_host_facts", "host_facts_images_missing", {v: 1});
+    bad("restore_host_facts", "host_facts_images_not_array", hf("postgres:16"));
+    bad("restore_host_facts", "host_facts_65_refs", hf(Array.from({length: 65}, (_, i) => `img${i}:1`)));
+    bad("restore_host_facts", "host_facts_duplicate_ref", hf(["postgres:16", "postgres:16"]));
+    bad("restore_host_facts", "host_facts_empty_ref", hf([""]));
+    bad("restore_host_facts", "host_facts_513_byte_ref", hf(["a".repeat(513)]));
+    bad("restore_host_facts", "host_facts_leading_dash", hf(["-postgres:16"]));
+    bad("restore_host_facts", "host_facts_leading_dot", hf([".postgres:16"]));
+    bad("restore_host_facts", "host_facts_space", hf(["postgres 16"]));
+    bad("restore_host_facts", "host_facts_dot_dot", hf(["repo/../etc:1"]));
+    bad("restore_host_facts", "host_facts_double_slash", hf(["repo//app:1"]));
+    bad("restore_host_facts", "host_facts_question_mark", hf(["app:1?x=1"]));
+    bad("restore_host_facts", "host_facts_hash", hf(["app:1#x"]));
+    bad("restore_host_facts", "host_facts_percent", hf(["app%2e:1"]));
+    bad("restore_host_facts", "host_facts_non_ascii", hf(["äpp:1"]));
+    bad("restore_host_facts", "host_facts_ref_not_string", hf([7]));
+    bad("restore_host_facts", "host_facts_with_restore_header", {...header(), images: []});
     return out;
 }
 
@@ -290,7 +317,7 @@ function runnerPayloadCases(): {name: string; payload: unknown; valid: boolean}[
 function buildVectors() {
     const k = testKeypair(), other = testKeypair();
     const taskKey = randomBytes(32);
-    const own = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "restore.target.v1", "compose.render.v1", "test-restore.v1", SETTLE_PROBE_CAPABILITY];
+    const own = ["channel.v1", "noop.v1", "plaintext-hash.v1", "channel-maint.v1", "restore.target.v1", "compose.render.v1", "test-restore.v1", SETTLE_PROBE_CAPABILITY, HOST_FACTS_CAPABILITY];
     let n = 100;
     const mk = (type: string, o: Partial<Envelope> & {omitTarget?: boolean} = {}, plaintext = Buffer.from(JSON.stringify(samples[type as keyof typeof samples] ?? {}))) => {
         const {omitTarget, ...rest} = o;
@@ -318,6 +345,9 @@ function buildVectors() {
     cases.push({name: "restore_settle_probe_targeted_ok", expect: "ok", ...mk("restore_settle_probe")});
     cases.push({name: "restore_settle_probe_without_target", expect: "target_mismatch", ...mk("restore_settle_probe", {omitTarget: true})});
     cases.push({name: "restore_settle_probe_targeted_at_another_agent", expect: "target_mismatch", ...mk("restore_settle_probe", {target_agent_id: OTHER_AGENT})});
+    cases.push({name: "restore_host_facts_targeted_ok", expect: "ok", ...mk("restore_host_facts")});
+    cases.push({name: "restore_host_facts_without_target", expect: "target_mismatch", ...mk("restore_host_facts", {omitTarget: true})});
+    cases.push({name: "restore_host_facts_targeted_at_another_agent", expect: "target_mismatch", ...mk("restore_host_facts", {target_agent_id: OTHER_AGENT})});
     cases.push({name: "compose_down_unknown_type", expect: "unsupported_type", ...mk("compose_down", {requires: ["compose.render.v1"], target_agent_id: AGENT}, Buffer.from("{}"))});
 
     // ---- W21 role gating (ADR-008 DD-3): an agent's role comes from its reported capabilities ----
@@ -331,6 +361,7 @@ function buildVectors() {
         {name: "restore_stage_on_runner", expect: "role_forbidden", ...mk("restore_stage")},
         {name: "compose_up_on_runner", expect: "role_forbidden", ...mk("compose_up")},
         {name: "restore_settle_probe_on_runner", expect: "role_forbidden", ...mk("restore_settle_probe")},
+        {name: "restore_host_facts_on_runner", expect: "role_forbidden", ...mk("restore_host_facts")},
         {name: "quiesce_on_runner", expect: "role_forbidden", ...mk("quiesce", {}, Buffer.from("{}"))},
         {name: "restore_verify_on_runner", expect: "role_forbidden", ...mk("restore_verify")},
         {name: "unknown_type_on_runner_is_unsupported", expect: "unsupported_type", ...mk("compose_down", {requires: ["compose.render.v1"], target_agent_id: AGENT}, Buffer.from("{}"))},
@@ -481,7 +512,7 @@ describe("W17-i cross-language vectors", () => {
     it("payload cases: the TS schema accepts exactly the schema_valid ones", () => {
         const v = load();
         for (const c of v.payload_cases) expect(validatePayload(c.type as never, c.payload as Record<string, unknown>) === null, c.name).toBe(c.schema_valid);
-        expect(v.payload_cases.filter((c) => c.agent === "ok")).toHaveLength(ALL_TYPES.length);
+        expect(v.payload_cases.filter((c) => c.agent === "ok")).toHaveLength(ALL_TYPES.length + 3); // #141: + the three host-facts boundary rows (empty, 64 x 512 bytes, digest reference)
     });
     it("manifest cases: the TS reference verifier accepts only the valid ones", () => {
         const v = load();
@@ -545,7 +576,16 @@ describe("W17-i cross-language vectors", () => {
         const v = load();
         expect(v.codes).toEqual([...RESTORE_REASONS, ...MIRROR_AGENT_CODES]);
         expect(Object.keys(v.types).sort()).toEqual([...ALL_TYPES, ...QUIESCE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES].sort()); // W17b: the agent compares this key set with its `TARGETED` list
-        expect(v.targeted).toEqual([...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES]);
+        expect(v.targeted).toEqual([...RESTORE_TASK_TYPES, ...COMPOSE_TASK_TYPES, ...QUIESCE_TASK_TYPES, ...TEST_RESTORE_TASK_TYPES, ...SETTLE_TASK_TYPES, ...HOST_FACTS_TASK_TYPES, ...RUNNER_TASK_TYPES, ...MIRROR_TASK_TYPES]);
+        // #141: host facts with its exact signed requires, targeted, reported by the vectors' own agent, refused on a runner; every forged payload is payload_invalid on the agent
+        expect(v.types.restore_host_facts).toEqual(["restore.target.v1", "restore.host-facts.v1"]);
+        expect(v.targeted).toContain("restore_host_facts");
+        expect(v.own_capabilities).toContain("restore.host-facts.v1");
+        expect(v.cases.filter((c) => c.name.startsWith("restore_host_facts")).map((c) => [c.name, c.expect])).toEqual([["restore_host_facts_targeted_ok", "ok"], ["restore_host_facts_without_target", "target_mismatch"], ["restore_host_facts_targeted_at_another_agent", "target_mismatch"]]);
+        expect(v.runner.cases.find((c) => c.name === "restore_host_facts_on_runner")?.expect).toBe("role_forbidden");
+        const hf = v.payload_cases.filter((c) => c.type === "restore_host_facts");
+        expect(hf.filter((c) => !c.schema_valid).length).toBeGreaterThanOrEqual(19);
+        expect(hf.filter((c) => !c.schema_valid).every((c) => c.agent === "payload_invalid")).toBe(true);
         // #149: the settle probe is in the shared vectors with its exact signed requires, it is targeted, and the vectors' own agent reports its capability
         expect(v.types.restore_settle_probe).toEqual(["restore.target.v1", "compose.render.v1", "restore.settle-probe.v1"]);
         expect(v.targeted).toContain("restore_settle_probe");

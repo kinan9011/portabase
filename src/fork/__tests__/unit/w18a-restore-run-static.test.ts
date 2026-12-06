@@ -99,7 +99,7 @@ describe("W18a static guards (orchestrator: one task builder, pure vocabulary, h
         expect(routes).toEqual([]);
         const a = code(path.join(ROOT, "src/fork/actions/restore-run.action.ts"));
         expect(a).toMatch(/^"use server";/);
-        expect((a.match(/export const \w+Action = userAction\.inputSchema\(z\.unknown\(\)\)/g) ?? []).length).toBe(8); // #148: + previewAdoptionAction, adoptRestoredStackAction
+        expect((a.match(/export const \w+Action = userAction\.inputSchema\(z\.unknown\(\)\)/g) ?? []).length).toBe(9); // #148: + previewAdoptionAction, adoptRestoredStackAction; #141: + checkHostFactsAction
     });
     it("the job is a runtime-plane task registered once and guarded by the process key", () => {
         const j = code(only("job.ts"));

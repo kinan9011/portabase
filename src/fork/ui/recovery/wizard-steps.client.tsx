@@ -9,6 +9,7 @@ import {Input} from "@/components/ui/input";
 import {Label} from "@/components/ui/label";
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group";
 import {createRestorePlanAction} from "@/fork/actions/restore-plan.action";
+import {checkHostFactsAction} from "@/fork/actions/restore-run.action";
 import {ReasonButton} from "@/fork/ui/disabled-reason";
 import {PRIMARY_AA} from "@/fork/ui/recovery/style";
 import {AGENT_STATUS_LABELS, HOST_ROLE_LABELS, RP_STATUS_LABELS, RUNTIME_LABELS, type RuntimeStateKey} from "@/fork/ui/labels";
@@ -159,6 +160,30 @@ function BackupStep({data}: {data: WizardData}) {
     );
 }
 
+/** #141: wait for the machine's host facts at most this long before planning anyway (facts stay unknown then). */
+export const HOST_FACTS_WAIT_MS = 40_000;
+export const HOST_FACTS_POLL_MS = 2_000;
+
+/**
+ * #141: ask the machine for its facts and wait until it answered or the cap passed. NEVER throws and never blocks planning: an agent without the capability answers
+ * `taskId: null` at once; a refusal, a failed call or the timeout just end the wait. `sleep` / `now` are seams for tests.
+ */
+export async function checkMachine(a: {rpId: string; agentId: string}, o: {sleep?: (ms: number) => Promise<void>; now?: () => number} = {}): Promise<void> {
+    const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const now = o.now ?? Date.now;
+    try {
+        const first = verdict(await checkHostFactsAction(a));
+        const taskId = first.ok && typeof first.data.taskId === "string" ? first.data.taskId : null;
+        if (!taskId) return;
+        const until = now() + HOST_FACTS_WAIT_MS;
+        while (now() < until) {
+            await sleep(HOST_FACTS_POLL_MS);
+            const s = verdict(await checkHostFactsAction({...a, taskId}));
+            if (!s.ok || s.data.done === true) return;
+        }
+    } catch { /* the plan is made without the facts */ }
+}
+
 function MachineStep({data}: {data: WizardData}) {
     const router = useRouter();
     const announce = useAnnounce();
@@ -171,20 +196,24 @@ function MachineStep({data}: {data: WizardData}) {
     const [folders, setFolders] = React.useState<Record<string, string>>({});
     const [name, setName] = React.useState("");
     const [busy, setBusy] = React.useState(false);
+    const [checking, setChecking] = React.useState(false);
     const [err, setErr] = React.useState<string | null>(null);
     const folder = chosen ? (folders[chosen.id] ?? chosen.folder) : "";
-    const reason = data.locked ? R_LOCKED : !chosen ? RECOVERY.steps.chooseMachineFirst : folder.trim() === "" ? RECOVERY.machine.folderRequired : busy ? RECOVERY.steps.preparing : null;
+    const reason = data.locked ? R_LOCKED : !chosen ? RECOVERY.steps.chooseMachineFirst : folder.trim() === "" ? RECOVERY.machine.folderRequired : busy ? (checking ? RECOVERY.machine.checking : RECOVERY.steps.preparing) : null;
 
     const next = async () => {
         if (!chosen || !data.rpId || busy) return;
-        setBusy(true); setErr(null); announce(RECOVERY.steps.preparing);
+        setBusy(true); setErr(null);
         try {
+            setChecking(true); announce(RECOVERY.machine.checking);
+            await checkMachine({rpId: data.rpId, agentId: chosen.id});
+            setChecking(false); announce(RECOVERY.steps.preparing);
             const payload = {rpId: data.rpId, targetAgentId: chosen.id, purpose: "restore", mode: "new_stack", mappings: {target_project: name.trim() === "" ? null : name.trim(), restore_root: folder.trim() === "" ? null : folder.trim(), volumes: null, select: null, sqlite: null}};
             const v = verdict(await createRestorePlanAction(payload));
             if (v.ok) { router.push(`/dashboard/recovery/plans/${String(v.data.planId)}`); return; }
             const text = Object.hasOwn(PLAN_REFUSAL_TEXT, v.code) ? PLAN_REFUSAL_TEXT[v.code as keyof typeof PLAN_REFUSAL_TEXT] : RECOVERY.page.loadError.body;
             setErr(text); announce(text);
-        } catch { setErr(RECOVERY.page.loadError.body); } finally { setBusy(false); }
+        } catch { setErr(RECOVERY.page.loadError.body); } finally { setChecking(false); setBusy(false); }
     };
     return (
         <section aria-labelledby="wiz-h">

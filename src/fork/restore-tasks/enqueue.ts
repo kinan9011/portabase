@@ -8,8 +8,11 @@ import {chEnv, chNow, type ChannelDeps} from "@/fork/agent-channel/deps";
 import {insertSignedTask, validatePayload} from "@/fork/agent-channel/tasks";
 import {checkChannelTransport} from "@/fork/agent-channel/transport-policy";
 import {MAX_PAYLOAD_BYTES, TASK_REQUIRES, VOLUME_SCAN_CAPABILITY, capabilitiesStale, type TaskType} from "@/fork/agent-channel/vocab";
-import {forkAgentEnrollment} from "@/fork/db/schema/agent-channel";
-import {forkRecoveryPointArtifact} from "@/fork/db/schema/recovery";
+import {forkAgentEnrollment, forkAgentTask} from "@/fork/db/schema/agent-channel";
+import {forkRecoveryPoint, forkRecoveryPointArtifact} from "@/fork/db/schema/recovery";
+import {forkStackInventory} from "@/fork/db/schema/stack";
+import {parseInventoryStrict} from "@/fork/inventory/schema";
+import {agentAclAllows, readAgent} from "@/fork/upstream/agents";
 import {forkRestoreOverride} from "@/fork/db/schema/restore-override";
 import {resolveOverridesForEnqueue, type ResolvedOverrides} from "@/fork/config/resolve";
 import {purgeRestoreOverrides} from "@/fork/config/service";
@@ -28,7 +31,7 @@ import {artifactDownloadUrl} from "@/fork/upstream/storage-read";
 import {canonicalJson} from "@/fork/canonical";
 import {checkPolicyApproval} from "@/fork/policy/approval";
 import {checkRawCompose} from "@/fork/policy/raw";
-import {BuildError, artifactIndexes, buildApplyPayload, buildCleanupPayload, buildComposeRef, buildDbPayload, buildProbePayload, buildRenderPayload, buildSettlePayload, buildStagePayload, buildUpPayload, buildVerifyPayload, workspaceOf, type BuildInput} from "./build";
+import {BuildError, artifactIndexes, buildApplyPayload, buildCleanupPayload, buildComposeRef, buildDbPayload, buildHostFactsPayload, buildProbePayload, buildRenderPayload, buildSettlePayload, buildStagePayload, buildUpPayload, buildVerifyPayload, workspaceOf, type BuildInput} from "./build";
 import {SETTLE_MAX_NAMES, SETTLE_MAX_SECONDS} from "./payload-schema";
 import {latestRender, renderVerdict} from "./render";
 
@@ -73,6 +76,8 @@ const RestoreEnqueueInput = z.discriminatedUnion("type", [
     z.strictObject({type: z.enum(["restore_db", "compose_up"]), ...Plan, manifest: Manifest, approval: z.unknown().nullable(), overrides: Overrides}),
     // #149 (D8): read-only settle probe after compose_up; needs no manifest. The service name grammar is re-checked by the payload schema.
     z.strictObject({type: z.literal("restore_settle_probe"), ...Plan, settleSeconds: z.number().int().min(0).max(SETTLE_MAX_SECONDS), expectedServices: z.array(z.string().max(128)).max(SETTLE_MAX_NAMES).optional()}),
+    // #141 (D10): read-only host facts for the planner, asked BEFORE a plan exists: the recovery point names the images (its pinned inventory), the caller sends no string
+    z.strictObject({type: z.literal("restore_host_facts"), agentId: uuid, rpId: uuid}),
     z.strictObject({type: z.literal("restore_cleanup"), ...Plan, cleanup: z.strictObject({workspace: z.boolean(), volumes: z.boolean(), networks: z.boolean(), containers: z.boolean()})}),
 ]);
 
@@ -89,9 +94,10 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
     const now = chNow(d);
     const type = input.type as TaskType;
     let orgId: string | null = null;
-    let resourceId: string | null = input.type === "restore_probe" ? input.agentId : input.planId;
+    const agentScoped = input.type === "restore_probe" || input.type === "restore_host_facts";
+    let resourceId: string | null = agentScoped ? input.agentId : input.planId;
     const audit = (result: "success" | "denied", details: Record<string, unknown>, db: ForkDb = d.db) =>
-        recordAudit(db, {organizationId: orgId, actorUserId: p.userId, action: result === "success" ? "fork.restore_task.enqueue" : "fork.restore_task.denied", resourceType: input.type === "restore_probe" ? "agent" : "restore_plan", resourceId, result, details: {type, ...details}, now});
+        recordAudit(db, {organizationId: orgId, actorUserId: p.userId, action: result === "success" ? "fork.restore_task.enqueue" : "fork.restore_task.denied", resourceType: agentScoped ? "agent" : "restore_plan", resourceId, result, details: {type, ...details}, now});
     const deny = async (code: RestoreRefusalCode, details: Record<string, unknown> = {}, extra: Partial<RestoreRefusal> = {}, db: ForkDb = d.db): Promise<RestoreRefusal> => {
         await audit("denied", {reason: code, ...details}, db);
         return refuse(code, extra);
@@ -103,6 +109,15 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
         const [a] = await d.db.select({organizationId: agent.organizationId}).from(agent).where(eq(agent.id, input.agentId));
         orgId = a?.organizationId ?? null;
         if (!a || !a.organizationId || !forkCan(actorIn(p, a.organizationId) ?? {systemRole: p.systemRole ?? null, orgRole: null}, "restore.execute")) return deny("forbidden");
+        targetAgentId = input.agentId;
+    } else if (input.type === "restore_host_facts") {
+        // the plan-creation gate (`restore.plan` on the recovery point) + the planner's agent ACL: whoever may plan onto this machine may read its facts
+        try { orgId = (await assertForkResource(d.db, p, "restore.plan", {kind: "recovery_point", id: input.rpId})).organizationId; } catch (e) {
+            if (e instanceof ForkNotFoundError || e instanceof ForkForbiddenError) return deny("forbidden");
+            throw e;
+        }
+        const ar = await readAgent(d.db, input.agentId);
+        if (!ar || ar.deleted || !agentAclAllows(p, ar, orgId)) return deny("forbidden");
         targetAgentId = input.agentId;
     } else {
         try { orgId = (await assertForkResource(d.db, p, "restore.execute", {kind: "restore_plan", id: input.planId})).organizationId; } catch (e) {
@@ -125,6 +140,11 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
     let stored: ResolvedOverrides | null = null; // W16b: the stored override set of this plan (server-side resolve helper only)
     if (input.type === "restore_probe") {
         plaintext = Buffer.from(JSON.stringify(buildProbePayload(input.workspace)), "utf8");
+    } else if (input.type === "restore_host_facts") {
+        const refs = await inventoryImageRefs(d.db, input.rpId);
+        const body = buildHostFactsPayload(refs);
+        plaintext = Buffer.from(JSON.stringify(body), "utf8");
+        extra = {images: body.images.length, skipped: new Set(refs).size - body.images.length}; // counts only: never an image reference in the audit
     } else {
         restoreId = input.restoreId;
         // the cleanup and the read-only settle probe run AFTER the mutating steps: an aged-out plan must not block them (the run deadline already ends at the plan's expiry)
@@ -222,7 +242,7 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
     if (!a) return deny("not_enrolled");
     const ttlMs = chEnv(d).FORK_AGENT_TASK_TTL_MINUTES * 60_000;
 
-    resourceId = input.type === "restore_probe" ? input.agentId : input.planId;
+    resourceId = agentScoped ? input.agentId : input.planId;
     try {
         const res = await withForkLock(d.db, `agent-task:${targetAgentId}`, async (tx): Promise<RestoreEnqueueResult> => {
             const [e] = await tx.select().from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, targetAgentId));
@@ -235,7 +255,7 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
             const t = await insertSignedTask(tx, {e, agentName: a.name, type, plaintext, targetAgentId, actorUserId: p.userId, signing, kid, taskKey, now, ttlMs});
             if (stored) await bindOverride(tx, {rowId: stored.rowId, revision: stored.revision, restoreId, type, taskId: t.taskId, now}); // throws OverrideRace ⇒ the insert rolls back
             if (d.onTaskInserted) await d.onTaskInserted(tx, {taskId: t.taskId, type}); // W18a: step journal in the same transaction (a throw rolls the task back)
-            await audit("success", {taskId: t.taskId, seq: t.seq, restoreId: restoreId || null, planHash: input.type === "restore_probe" ? null : input.planHash, ...(stored ? {override_revision: stored.revision} : {}), ...extra}, tx);
+            await audit("success", {taskId: t.taskId, seq: t.seq, restoreId: restoreId || null, planHash: agentScoped ? null : input.planHash, ...(stored ? {override_revision: stored.revision} : {}), ...extra}, tx);
             return {ok: true, taskId: t.taskId, seq: t.seq, notAfter: t.notAfter.toISOString()};
         });
         if (res.ok && input.type === "restore_cleanup") await purgeRestoreOverrides(d.db, input.planId, "cleanup", now, p.userId); // W16b: overrides die with the restore
@@ -244,6 +264,54 @@ export async function enqueueRestoreTask(d: RestoreTaskDeps, raw: unknown): Prom
         if (e instanceof OverrideRace) return deny("overrides_changed");
         throw e;
     }
+}
+
+/**
+ * #141 (D10): the wizard's "check the machine before planning". Without `taskId`: queue a `restore_host_facts` task, or answer `taskId: null` WITHOUT a task or an audit row when
+ * the target cannot answer (not enrolled, disabled, stale or missing capability: exactly today's behaviour, the plan just keeps the facts unknown). With `taskId`: only whether
+ * that task (queued by the SAME user for this agent) is finished; never its data (the planner reads the result itself). Gate first, same as plan creation: `restore.plan` on the
+ * recovery point + the planner's agent ACL; a foreign and a missing id answer the same `not_found`. Every refusal leaves plan creation untouched (the caller just plans).
+ */
+const HostFactsCheck = z.strictObject({rpId: uuid, agentId: uuid, taskId: uuid.optional()});
+const FINAL_TASK = ["succeeded", "failed", "rejected", "expired", "cancelled"];
+export type HostFactsCheckResult = {ok: true; taskId: string | null; done: boolean} | RestoreRefusal;
+export async function checkHostFacts(d: RestoreTaskDeps, raw: unknown): Promise<HostFactsCheckResult> {
+    const p = d.principal;
+    if (!p) return refuse("forbidden");
+    const parsed = HostFactsCheck.safeParse(raw);
+    if (!parsed.success) return refuse("invalid_input");
+    const {rpId, agentId, taskId} = parsed.data;
+    let orgId: string;
+    try { orgId = (await assertForkResource(d.db, p, "restore.plan", {kind: "recovery_point", id: rpId})).organizationId; } catch (e) {
+        if (e instanceof ForkNotFoundError) return refuse("not_found");
+        if (e instanceof ForkForbiddenError) return refuse("forbidden");
+        throw e;
+    }
+    const ar = await readAgent(d.db, agentId);
+    if (!ar || ar.deleted || !agentAclAllows(p, ar, orgId)) return refuse("not_found");
+    const allowed = d.configAllowed ? await d.configAllowed() : await assertForkConfigAllowed().then(() => true, () => false);
+    if (!allowed) return refuse("locked");
+    const now = chNow(d);
+    if (taskId) {
+        const [t] = await d.db.select({status: forkAgentTask.status, notAfter: forkAgentTask.notAfter}).from(forkAgentTask)
+            .where(and(eq(forkAgentTask.id, taskId), eq(forkAgentTask.agentId, agentId), eq(forkAgentTask.type, "restore_host_facts"), eq(forkAgentTask.createdBy, p.userId)));
+        if (!t) return refuse("not_found");
+        return {ok: true, taskId, done: FINAL_TASK.includes(t.status) || t.notAfter.getTime() < now.getTime()};
+    }
+    const [e] = await d.db.select({enabled: forkAgentEnrollment.enabled, revokedAt: forkAgentEnrollment.revokedAt, capabilities: forkAgentEnrollment.capabilities, seenAt: forkAgentEnrollment.capabilitiesSeenAt})
+        .from(forkAgentEnrollment).where(eq(forkAgentEnrollment.agentId, agentId));
+    const able = !!e && !e.revokedAt && e.enabled && !capabilitiesStale(e.seenAt, now) && TASK_REQUIRES.restore_host_facts.every((c) => e.capabilities.includes(c));
+    if (!able) return {ok: true, taskId: null, done: true};
+    const r = await enqueueRestoreTask(d, {type: "restore_host_facts", agentId, rpId});
+    return r.ok ? {ok: true, taskId: r.taskId, done: false} : r;
+}
+
+/** #141: the image references of a recovery point's pinned inventory (none when it has no or an unreadable inventory: arch and free space are still asked). */
+async function inventoryImageRefs(db: ForkDb, rpId: string): Promise<string[]> {
+    const [rp] = await db.select({stackId: forkRecoveryPoint.stackId, version: forkRecoveryPoint.inventoryVersion}).from(forkRecoveryPoint).where(eq(forkRecoveryPoint.id, rpId));
+    if (!rp || rp.version === null) return [];
+    const [row] = await db.select({inv: forkStackInventory.inventory}).from(forkStackInventory).where(and(eq(forkStackInventory.stackId, rp.stackId), eq(forkStackInventory.version, rp.version)));
+    try { return row ? parseInventoryStrict(row.inv).services.map((s) => s.image.ref) : []; } catch { return []; }
 }
 
 /** Thrown inside the enqueue transaction when the override row changed after it was resolved: rolls the task insert back. */

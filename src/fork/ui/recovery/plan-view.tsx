@@ -95,6 +95,22 @@ export function PlanScreen(p: PlanViewProps) {
                 {plan.totals.plaintextBytes !== null && <p className="text-muted-foreground text-sm">{RECOVERY.plan.size(fmtBytes(plan.totals.plaintextBytes) ?? "")}</p>}
             </section>
 
+            {plan.hostFacts && (
+                <section aria-labelledby="checked-h" className="mb-8 max-w-3xl" data-testid="plan-checked">
+                    <h2 id="checked-h" className="mb-2 text-lg font-semibold break-words">{RECOVERY.plan.checked.title(machine)}</h2>
+                    <ul className="list-disc space-y-1 pl-5 text-sm">
+                        {plan.hostFacts.arch !== null && <li data-testid="checked-arch">{RECOVERY.plan.checked.arch(plan.hostFacts.arch, RECOVERY.plan.checked.when(plan.hostFacts.checkedSecondsBefore))}</li>}
+                        {plan.hostFacts.freeDiskBytes !== null && <li data-testid="checked-disk">{RECOVERY.plan.checked.disk(fmtBytes(plan.hostFacts.freeDiskBytes) ?? "")} <span className="text-muted-foreground">{RECOVERY.plan.checked.diskNote}</span></li>}
+                        {plan.hostFacts.imagesPresent.length > 0 && (
+                            <li data-testid="checked-images">{RECOVERY.plan.checked.images}
+                                <ul className="list-[circle] pl-5">{plan.hostFacts.imagesPresent.slice(0, 64).map((i) => <li key={i.ref} className="break-all">{RECOVERY.plan.checked.image(i.ref.slice(0, 512), i.platforms.join(", "))}</li>)}</ul>
+                            </li>
+                        )}
+                    </ul>
+                    <p className="text-muted-foreground mt-2 text-sm">{RECOVERY.plan.checked.snapshot(RECOVERY.plan.checked.when(plan.hostFacts.checkedSecondsBefore))}</p>
+                </section>
+            )}
+
             {plan.preconditions.some((c) => c.state === "deferred") && (
                 <section aria-labelledby="def-h" className="mb-8 max-w-3xl" data-testid="plan-deferred">
                     <h2 id="def-h" className="mb-2 text-lg font-semibold">{RECOVERY.plan.deferredTitle}</h2>

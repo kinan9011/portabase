@@ -22,6 +22,8 @@ vi.mock("@/fork/arcane/connection-service", () => ({soleOrganization: async () =
 vi.mock("@/fork/resource-scope", () => ({assertForkResource: h.resource}));
 vi.mock("@/fork/restore-wizard/view", () => ({loadRestoreChoices: h.choices, loadRestorePoints: h.points, loadRestoreTargets: h.targets}));
 vi.mock("@/fork/actions/restore-plan.action", () => ({createRestorePlanAction: (...a: unknown[]) => h.create(...a)}));
+// #141: the machine check before planning; an agent without the capability answers at once (no task), so these flows plan exactly as before
+vi.mock("@/fork/actions/restore-run.action", () => ({checkHostFactsAction: async () => ({data: {ok: true, taskId: null, done: true}})}));
 
 import NewRestorePage from "../../../../app/(customer)/dashboard/(organization)/recovery/new/page";
 

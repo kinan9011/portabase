@@ -25,6 +25,9 @@ const uuid = z.uuid();
 const int = z.number().int().min(0);
 const absPath = z.string().min(1).max(1024);
 
+/** #141: which host-facts result a plan used (task id + when the agent answered). */
+export const HostFactsSource = z.strictObject({task_id: uuid, checked_at: iso});
+
 // ---- request side -----------------------------------------------------------------------------------------------------------------
 
 /** One sqlite placement: the destination (or, in `selection.sqlite_placement`, source) volume + the file path inside it. Bounds only; the planner's rules decide. */
@@ -116,6 +119,11 @@ export const PlanInputV1 = z.strictObject({
             free_disk_bytes: int.nullable(),
             image_platforms: z.record(z.string().max(512), z.array(z.string().max(32)).max(16)).nullable(),
         }),
+        /**
+         * #141 (D10): the agent's `restore_host_facts` result that filled `facts.arch / free_disk_bytes / image_platforms`. Present ONLY when one was used: absent otherwise,
+         * so the canonical input (and the inputs digest) of every plan without host facts is byte-identical to before. The freshness re-check reloads THIS task.
+         */
+        host_facts: HostFactsSource.optional(),
     }),
 });
 export type PlanInputV1 = z.infer<typeof PlanInputV1>;
@@ -153,6 +161,14 @@ export const RestorePlanV1 = z.strictObject({
         agent_id: uuid, agent_name: z.string().max(256), environment_ids: z.array(uuid).max(64),
         host_role: z.enum(PLAN_HOST_ROLES), host_role_source: z.enum(["environment", "default"]),
         same_environment: z.boolean(), project: z.string().regex(PROJECT_NAME), restore_root: z.string().max(1024).nullable(),
+        /**
+         * #141 (D10): the host facts this plan was made with (a snapshot at `checked_at`, not a guarantee). Present ONLY when the input carried them, so the hash of every plan
+         * without host facts is unchanged and stored plans keep parsing. `free_disk_bytes` = the agent's allowed roots only (space for downloaded artifacts, NOT Docker volumes).
+         */
+        host_facts: HostFactsSource.extend({
+            arch: z.string().max(32).nullable(), free_disk_bytes: int.nullable(),
+            images_present: z.array(z.strictObject({ref: z.string().max(512), platforms: z.array(z.string().max(32)).max(16)})).max(64),
+        }).optional(),
     }),
     actions: z.array(Action).max(2000),
     preconditions: z.array(z.strictObject({code: z.enum(PRECONDITIONS), state: z.enum(PRECONDITION_STATES), checked_by: z.enum(CHECKERS), reason: z.enum(REASONS).nullable()})).max(64),
